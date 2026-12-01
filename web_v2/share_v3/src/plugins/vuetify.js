@@ -116,9 +116,6 @@ export default createVuetify({
       color: 'primary',
       hideDetails: 'auto',
     },
-    VDialog: {
-      maxWidth: 520,
-    },
     VSnackbar: {
       location: 'top',
       timeout: 3000,

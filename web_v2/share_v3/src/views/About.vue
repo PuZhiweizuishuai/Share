@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell page-narrow">
+  <div class="page-shell">
     <PageHeader
       title="关于分享点啥"
       subtitle="一个轻量的文本与文件分享工具"
@@ -101,10 +101,6 @@ export default {
 </script>
 
 <style scoped>
-.page-narrow {
-  max-width: 860px;
-}
-
 .help-image {
   border-radius: 12px;
   overflow: hidden;

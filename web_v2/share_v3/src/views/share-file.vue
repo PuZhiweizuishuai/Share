@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell share-page">
+  <div class="page-shell">
     <!-- 加载中 -->
     <div v-if="loadState === 'loading'">
       <v-skeleton-loader type="list-item-avatar-three-line" class="mb-4"></v-skeleton-loader>
@@ -215,10 +215,6 @@ export default {
 </script>
 
 <style scoped>
-.share-page {
-  max-width: 920px;
-}
-
 .preview-media {
   border-radius: 12px;
   overflow: hidden;

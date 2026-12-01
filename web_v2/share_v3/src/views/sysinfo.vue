@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell page-narrow">
+  <div class="page-shell">
     <PageHeader
       title="系统管理"
       subtitle="账号安全、站点参数、数据迁移与 AI 配置"
@@ -196,13 +196,17 @@
             </v-card-item>
 
             <v-card-text>
-              <v-text-field
-                v-model="fileMax"
-                type="number"
-                label="最大上传大小（MB）"
-                prepend-inner-icon="mdi-file-upload-outline"
-                :rules="[() => checkNumber() || '必须是数字且不为空']"
-              ></v-text-field>
+              <v-row>
+                <v-col cols="12" md="6">
+                  <v-text-field
+                    v-model="fileMax"
+                    type="number"
+                    label="最大上传大小（MB）"
+                    prepend-inner-icon="mdi-file-upload-outline"
+                    :rules="[() => checkNumber() || '必须是数字且不为空']"
+                  ></v-text-field>
+                </v-col>
+              </v-row>
             </v-card-text>
 
             <v-divider></v-divider>
@@ -805,10 +809,6 @@ export default {
 </script>
 
 <style scoped>
-.page-narrow {
-  max-width: 1020px;
-}
-
 .login-card {
   max-width: 480px;
   margin: 0 auto;

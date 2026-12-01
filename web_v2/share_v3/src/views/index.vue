@@ -141,10 +141,10 @@
     </div>
   </v-footer>
 
-  <!-- 新建分享 -->
-  <v-bottom-sheet v-model="showShare" inset max-width="940" scrollable>
-    <v-card class="share-sheet" rounded="t-lg">
-      <v-toolbar class="px-2" color="surface" density="comfortable" flat>
+  <!-- 新建分享：通栏底部面板，左右铺满 -->
+  <v-bottom-sheet v-model="showShare" max-width="100%">
+    <v-card class="share-sheet" flat rounded="0">
+      <v-toolbar class="px-4" color="surface" density="comfortable" flat>
         <div class="text-subtitle-1 font-weight-bold mr-3 text-high-emphasis">新建分享</div>
         <v-chip size="small" variant="tonal">
           {{ editType === 1 ? '富文本' : 'Markdown' }}
@@ -161,10 +161,15 @@
           :placeholder="'写点什么分享吧，支持 Markdown 与图片粘贴上传'"
           :uploadurl="'/api/upload'"
           :markdown="shareData"
-          :height="420"
+          :height="editorHeight"
           @vditor-input="getShareData"
         ></Vditor>
-        <Editor v-else ref="wangeditor" @edit-value="getShareData"></Editor>
+        <Editor
+          v-else
+          ref="wangeditor"
+          :height="editorHeight - 44"
+          @edit-value="getShareData"
+        ></Editor>
       </v-card-text>
 
       <v-divider></v-divider>
@@ -223,6 +228,7 @@ export default {
     color: 'success',
     message: '',
     editType: 0,
+    editorHeight: 420,
     logged: false,
     year: new Date().getFullYear()
   }),
@@ -278,6 +284,12 @@ export default {
     },
 
     openShare () {
+      // 面板通栏铺满，编辑器高度按面板高度减去工具栏与底部操作区，避免出现空档
+      const isMobile = window.innerWidth < 600
+      const sheetHeight = isMobile
+        ? Math.round(window.innerHeight * 0.94)
+        : Math.min(720, Math.round(window.innerHeight * 0.92))
+      this.editorHeight = Math.max(260, sheetHeight - 152)
       this.showShare = true
     },
 
@@ -422,13 +434,17 @@ export default {
 }
 
 .share-sheet {
-  max-height: calc(100vh - 48px);
+  /* v-dialog 会给直接子级 .v-card 设置 flex: 1 1 100%，会覆盖这里的 height，需要显式还原 */
+  flex: 0 0 auto !important;
+  width: 100%;
+  height: min(720px, 92vh);
   display: flex;
   flex-direction: column;
 }
 
 .share-sheet__body {
-  max-height: calc(100vh - 240px);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   padding: 16px;
 }
@@ -450,8 +466,11 @@ export default {
 }
 
 @media (max-width: 600px) {
+  .share-sheet {
+    height: 94vh;
+  }
+
   .share-sheet__body {
-    max-height: calc(100vh - 200px);
     padding: 12px;
   }
 

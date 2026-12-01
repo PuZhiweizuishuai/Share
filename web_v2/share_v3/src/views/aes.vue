@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell page-narrow">
+  <div class="page-shell">
     <PageHeader
       title="AES 加密 / 解密"
       subtitle="使用同一密钥加密文本，或解密此前生成的密文"
@@ -25,16 +25,19 @@
           :maxlength="20000"
         ></v-textarea>
 
-        <v-text-field
-          v-model="password"
-          class="mt-4"
-          label="密钥"
-          prepend-inner-icon="mdi-key"
-          :type="showPassword ? 'text' : 'password'"
-          :append-inner-icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-          clearable
-          @click:append-inner="showPassword = !showPassword"
-        ></v-text-field>
+        <v-row class="mt-2">
+          <v-col cols="12" md="6">
+            <v-text-field
+              v-model="password"
+              label="密钥"
+              prepend-inner-icon="mdi-key"
+              :type="showPassword ? 'text' : 'password'"
+              :append-inner-icon="showPassword ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+              clearable
+              @click:append-inner="showPassword = !showPassword"
+            ></v-text-field>
+          </v-col>
+        </v-row>
 
         <v-alert v-if="errorMessage" type="error" variant="tonal" density="compact" class="mt-4">
           {{ errorMessage }}
@@ -189,10 +192,6 @@ export default {
 </script>
 
 <style scoped>
-.page-narrow {
-  max-width: 860px;
-}
-
 .result-text {
   padding: 14px;
   border-radius: 12px;

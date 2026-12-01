@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell page-narrow">
+  <div class="page-shell">
     <PageHeader
       title="偏好设置"
       subtitle="选择默认的编辑方式，设置完成后刷新页面生效"
@@ -22,14 +22,18 @@
           wangEditor（HTML）编辑器的上传功能目前还不够完善，建议优先使用 Vditor（Markdown）。
         </v-alert>
 
-        <v-select
-          v-model="editType"
-          :items="items"
-          item-title="text"
-          item-value="value"
-          label="编辑器"
-          prepend-inner-icon="mdi-file-edit-outline"
-        ></v-select>
+        <v-row>
+          <v-col cols="12" md="6">
+            <v-select
+              v-model="editType"
+              :items="items"
+              item-title="text"
+              item-value="value"
+              label="编辑器"
+              prepend-inner-icon="mdi-file-edit-outline"
+            ></v-select>
+          </v-col>
+        </v-row>
       </v-card-text>
 
       <v-divider></v-divider>
@@ -111,9 +115,3 @@ export default {
   }
 }
 </script>
-
-<style scoped>
-.page-narrow {
-  max-width: 760px;
-}
-</style>

@@ -1,5 +1,5 @@
 <template>
-  <div class="page-shell page-narrow">
+  <div class="page-shell">
     <PageHeader
       title="二维码生成"
       subtitle="把链接或一段文字生成二维码，方便扫码分享"
@@ -162,10 +162,6 @@ export default {
 </script>
 
 <style scoped>
-.page-narrow {
-  max-width: 1000px;
-}
-
 .qr-box {
   display: flex;
   align-items: center;
