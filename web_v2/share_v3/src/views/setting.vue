@@ -1,87 +1,119 @@
 <template>
-  <v-container fluid>
-    <v-row justify="center">
-      <v-col cols="12" md="10" lg="10">
-        <v-card class="mx-auto" elevation="2">
-          <v-card-title class="text-h6">设置</v-card-title>
-          <v-divider />
-          <v-card-text>
-            <v-alert type="warning" density="compact" variant="tonal" class="mb-4">
-              wangEditor(HTML) 编辑器的上传功能目前还不够成熟，有待更新！修改完成后请刷新浏览器。
-            </v-alert>
-            <v-select
-              variant="underlined"
-              v-model="editType"
-              item-title="text"
-              item-value="value"
-              :items="items"
-              label="编辑器选择"
-              prepend-inner-icon="mdi-file-edit"
-            />
-          </v-card-text>
-          <v-card-actions>
-            <v-spacer />
-            <v-btn color="primary" @click="settingFileMax()">修改</v-btn>
-            <v-spacer />
-          </v-card-actions>
-        </v-card>
-      </v-col>
-    </v-row>
-    <v-snackbar v-model="snackbar" :timeout="3000" :top="true" :color="snackbarColor">
+  <div class="page-shell page-narrow">
+    <PageHeader
+      title="偏好设置"
+      subtitle="选择默认的编辑方式，设置完成后刷新页面生效"
+      icon="mdi-cog-outline"
+    ></PageHeader>
+
+    <v-card class="mt-4">
+      <v-card-item>
+        <template #prepend>
+          <v-avatar color="primary" variant="tonal" rounded="lg" size="40">
+            <v-icon icon="mdi-file-edit-outline"></v-icon>
+          </v-avatar>
+        </template>
+        <v-card-title class="text-subtitle-1 font-weight-bold">默认编辑器</v-card-title>
+        <v-card-subtitle class="text-body-2">新建分享时使用的编辑方式</v-card-subtitle>
+      </v-card-item>
+
+      <v-card-text>
+        <v-alert type="warning" variant="tonal" density="compact" class="mb-4">
+          wangEditor（HTML）编辑器的上传功能目前还不够完善，建议优先使用 Vditor（Markdown）。
+        </v-alert>
+
+        <v-select
+          v-model="editType"
+          :items="items"
+          item-title="text"
+          item-value="value"
+          label="编辑器"
+          prepend-inner-icon="mdi-file-edit-outline"
+        ></v-select>
+      </v-card-text>
+
+      <v-divider></v-divider>
+
+      <v-card-actions class="pa-4">
+        <v-spacer></v-spacer>
+        <v-btn
+          color="primary"
+          variant="flat"
+          prepend-icon="mdi-content-save-outline"
+          :loading="saving"
+          @click="saveSetting"
+        >
+          保存设置
+        </v-btn>
+      </v-card-actions>
+    </v-card>
+
+    <v-snackbar v-model="snackbar" :color="snackbarColor">
       {{ message }}
     </v-snackbar>
-  </v-container>
+  </div>
 </template>
 
 <script>
+import PageHeader from '@/components/ui/page-header.vue'
+
 export default {
-  data() {
+  name: 'SettingPage',
+  components: { PageHeader },
+  data () {
     return {
-      fileMax: 0,
-      snackbar: false,
-      snackbarColor: 'info',
-      message: '',
       editType: 0,
+      fileMax: 0,
+      saving: false,
+      snackbar: false,
+      snackbarColor: 'success',
+      message: '',
       items: [
-        { text: 'Vditor(Markdown)', value: 0 },
-        { text: 'wangEditor(HTML)', value: 1 }
+        { text: 'Vditor（Markdown）', value: 0 },
+        { text: 'wangEditor（HTML）', value: 1 }
       ]
     }
   },
-  created() {
-    this.getFileMax()
+  created () {
+    this.getConfig()
   },
   methods: {
-    getFileMax() {
+    toast (message, color = 'success') {
+      this.message = message
+      this.snackbarColor = color
+      this.snackbar = true
+    },
+
+    getConfig () {
       this.httpGet('/upload/disk', (json) => {
+        if (json.status !== 200 || !json.data) {
+          this.toast(json.message || '设置加载失败', 'error')
+          return
+        }
         this.fileMax = json.data.uploadFileMax
-        this.editType = json.data.editType
+        this.editType = json.data.editType === 1 ? 1 : 0
       })
     },
-    checkNumber() {
-      if (this.fileMax == null) {
-        return false
-      }
-      if (isNaN(parseInt(this.fileMax))) {
-        return false
-      }
-      return true
-    },
-    settingFileMax() {
-      if (this.checkNumber()) {
-        this.httpPost(`/upload/setting/filemax?type=setting`, {
-          uploadFileMax: this.fileMax,
-          editType: this.editType
-        }, (json) => {
-          this.message = json.message
-          this.snackbarColor = json.status === 200 ? 'success' : 'error'
-          this.snackbar = true
-        })
-      }
+
+    saveSetting () {
+      this.saving = true
+      this.httpPost('/upload/setting/filemax?type=setting', {
+        uploadFileMax: this.fileMax,
+        editType: this.editType
+      }, (json) => {
+        this.saving = false
+        this.toast(
+          json.status === 200 ? '设置已保存，刷新页面后生效' : (json.message || '保存失败'),
+          json.status === 200 ? 'success' : 'error'
+        )
+      })
     }
   }
 }
 </script>
 
-<style>
+<style scoped>
+.page-narrow {
+  max-width: 760px;
+}
 </style>

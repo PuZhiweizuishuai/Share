@@ -1,0 +1,210 @@
+/**
+ * src/styles/main.scss
+ *
+ * 全局基础样式：字体、页面容器、Markdown 正文、滚动条等。
+ * 具体组件的视觉统一优先通过 Vuetify 主题 + 组件 defaults + 通用组件实现，
+ * 这里只放无法用 Vuetify 配置表达的全局规则。
+ */
+
+:root {
+  --app-page-max-width: 1180px;
+  --app-radius-lg: 16px;
+  --app-radius-md: 12px;
+  --app-border-color: rgba(0, 0, 0, 0.08);
+  --app-hover-shadow: 0 6px 20px rgba(17, 38, 74, 0.08);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: rgb(var(--v-theme-background));
+}
+
+/* 全站链接不使用下划线，靠颜色区分层级 */
+a {
+  text-decoration: none;
+}
+
+.v-application {
+  font-family:
+    'Roboto',
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    'Source Han Sans SC',
+    'Noto Sans CJK SC',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* 页面容器：统一最大宽度与内边距 */
+.page-shell {
+  width: 100%;
+  max-width: var(--app-page-max-width);
+  margin: 0 auto;
+  padding: 16px 12px 40px;
+}
+
+@media (min-width: 600px) {
+  .page-shell {
+    padding: 24px 24px 48px;
+  }
+}
+
+/* 页面内的卡片列表统一间距 */
+.stack-sm > * + * {
+  margin-top: 10px;
+}
+
+.stack-md > * + * {
+  margin-top: 16px;
+}
+
+/* 内容较少的页面，页脚也贴住视口底部 */
+.v-application__wrap {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.v-main {
+  flex: 1 0 auto;
+}
+
+/* scrollable 弹窗的 .v-card-text 会成为滚动容器，
+   首个输入框的浮动标签上半部分会被裁切，这里补足顶部留白 */
+.v-dialog .v-card > .v-card-text {
+  padding-top: 24px !important;
+}
+
+/* ===== 渲染后的 Markdown / 富文本正文 ===== */
+.markdown-body {
+  overflow-wrap: anywhere;
+}
+
+.markdown-body a {
+  color: rgb(var(--v-theme-primary));
+  text-decoration: none;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+.markdown-body a:hover {
+  color: rgb(var(--v-theme-primary-darken-1));
+}
+
+.markdown-body img,
+.markdown-body video {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.markdown-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 10px;
+}
+
+.markdown-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.markdown-body .vditor-reset {
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+/* 统一正文标题层级，避免 Markdown 标题在卡片里过大 */
+.markdown-body .vditor-reset h1 {
+  font-size: 1.55em;
+  margin: 0.9em 0 0.5em;
+}
+
+.markdown-body .vditor-reset h2 {
+  font-size: 1.3em;
+  margin: 0.9em 0 0.45em;
+}
+
+.markdown-body .vditor-reset h3 {
+  font-size: 1.12em;
+  margin: 0.8em 0 0.4em;
+}
+
+.markdown-body .vditor-reset h4,
+.markdown-body .vditor-reset h5,
+.markdown-body .vditor-reset h6 {
+  font-size: 1em;
+  margin: 0.7em 0 0.35em;
+}
+
+.markdown-body .vditor-reset > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body .vditor-reset > :last-child {
+  margin-bottom: 0;
+}
+
+/* Vditor 预览正文宽度自适应，避免窄屏横向滚动 */
+.markdown-body .vditor-reset > table,
+.markdown-body .vditor-reset > pre {
+  width: auto;
+}
+
+/* ===== 滚动条 ===== */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(0, 0, 0, 0.18);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(0, 0, 0, 0.3);
+}
+
+*::-webkit-scrollbar-track {
+  background-color: transparent;
+}
+
+/* ===== 过渡动画（路由切换 / 列表） ===== */
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.18s ease;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}

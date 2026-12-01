@@ -4,8 +4,8 @@
   </v-app>
 </template>
 
-<style >
-a {
-  text-decoration: none;
+<script>
+export default {
+  name: 'App'
 }
-</style>
+</script>

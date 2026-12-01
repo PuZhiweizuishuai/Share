@@ -1,30 +1,25 @@
 <template>
-  <div style="border: 1px solid #ccc;">
-    <Toolbar
-      v-if="showEdit"
-      style="border-bottom: 1px solid #ccc;"
-      :editor="editor"
-      :default-config="toolbarConfig"
-      :mode="mode"
-    />
-    <Editor
-      v-if="showEdit"
-      v-model="html"
-      style="height: 450px; overflow-y: hidden;"
-      :default-config="editorConfig"
-      :mode="mode"
-      @onCreated="onCreated"
-      @onChange="onChange"
-      @onBlur="onBlur"
-    />
-    <v-snackbar
-      v-model="snackbar"
-      :color="color"
-      :timeout="3000"
-      :top="true"
-    >
-      {{ message }}
-    </v-snackbar>
+  <div class="wang-editor">
+    <v-skeleton-loader v-if="!showEdit" type="image, article" />
+
+    <template v-else>
+      <Toolbar
+        class="wang-editor__toolbar"
+        :editor="editor"
+        :default-config="toolbarConfig"
+        mode="default"
+      />
+      <Editor
+        v-model="html"
+        class="wang-editor__body"
+        :style="{ height: `${height}px`, overflowY: 'hidden' }"
+        :default-config="editorConfig"
+        mode="default"
+        @onCreated="onCreated"
+        @onChange="onChange"
+        @onBlur="onBlur"
+      />
+    </template>
   </div>
 </template>
 
@@ -32,125 +27,118 @@
 import { Editor, Toolbar } from '@wangeditor/editor-for-vue'
 
 export default {
+  name: 'WangEditor',
   components: { Editor, Toolbar },
-  data() {
+  props: {
+    height: {
+      type: Number,
+      default: 420
+    }
+  },
+  data () {
     return {
-      snackbar: false,
-      color: 'success',
-      message: '分享成功',
       editor: null,
       html: '',
-      filemax: 1024 * 1024,
-      toolbarConfig: {
-        excludeKeys: [
-          'fullScreen'
-        ]
-      },
+      filemax: 100 * 1024 * 1024,
       showEdit: false,
+      toolbarConfig: {
+        excludeKeys: ['fullScreen']
+      },
       editorConfig: {
         placeholder: '请输入内容...',
         MENU_CONF: {
           uploadImage: {
             fieldName: 'files',
             server: '/api/upload?type=1',
-            maxFileSize: 1024 * 1024 * 1024, // 1M
+            maxFileSize: 1024 * 1024 * 1024,
             maxNumberOfFiles: 9,
-            // allowedFileTypes: [],
             headers: {
               'X-XSRF-TOKEN': this.$cookies.get('XSRF-TOKEN')
             },
             withCredentials: true,
-            onSuccess(file, res) {
-              console.log(`${file.name} 上传成功`, res)
-            },
-            onError(file, err, res) {
-              alert(`${file.name} 上传出错`, err, res)
-              console.log(`${file.name} 上传出错`, err, res)
+            onError (file, err, res) {
+              console.error(`${file.name} 上传出错`, err, res)
             }
-            // customInsert(res, insertFn) {
-            //   // res 即服务端的返回结果
-            //   console.log(res)
-            //   if (res.code === 0) {
-            //     for (const name in Object.keys(res.data.succMap)) {
-            //       insertFn(res.data.succMap[name], name, res.data.succMap[name])
-            //     }
-            //   }
-
-            //   // const url = res.data.succMap.
-            //   // 从 res 中找到 url alt href ，然后插图图片
-            //   // insertFn(url, alt, href)
-            // }
           },
           uploadVideo: {
             fieldName: 'files',
             server: '/api/upload?type=1',
-            maxFileSize: 1024 * 1024 * 1024, // 1M
+            maxFileSize: 1024 * 1024 * 1024,
             maxNumberOfFiles: 9,
-            // allowedFileTypes: [],
             headers: {
               'X-XSRF-TOKEN': this.$cookies.get('XSRF-TOKEN')
             },
             withCredentials: true,
-            onSuccess(file, res) {
-              console.log(`${file.name} 上传成功`, res)
-            },
-            onError(file, err, res) {
-              alert(`${file.name} 上传出错`, err, res)
-              console.log(`${file.name} 上传出错`, err, res)
+            onError (file, err, res) {
+              console.error(`${file.name} 上传出错`, err, res)
             }
           }
         }
-      },
-
-      mode: 'default' // or 'simple'
+      }
     }
   },
-  created() {
+  created () {
     this.httpGet('/upload/disk', (json) => {
-      this.filemax = json.data.uploadFileMax * 1024 * 1024
+      if (json && json.status === 200 && json.data) {
+        this.filemax = (json.data.uploadFileMax || 100) * 1024 * 1024
+      }
       this.showEdit = true
     })
   },
-  mounted() {
-
-    // 模拟 ajax 请求，异步渲染编辑器
-    // setTimeout(() => {
-    //   this.html = '<p>模拟 Ajax 异步设置内容 HTML</p>'
-    // }, 1500)
-  },
-  beforeDestroy() {
-    const editor = this.editor
-    if (editor == null) return
-    editor.destroy() // 组件销毁时，及时销毁编辑器
+  beforeUnmount () {
+    this.destroyEditor()
   },
   methods: {
-    onCreated(editor) {
-      this.editor = Object.seal(editor) // 一定要用 Object.seal() ，否则会报错
+    onCreated (editor) {
+      // 必须使用 Object.seal，否则 wangEditor 内部会报错
+      this.editor = Object.seal(editor)
     },
-    onChange(editor) {
-      this.$emit('edit-value', editor.getHtml())
+    onChange () {
+      this.$emit('edit-value', this.getHtml())
     },
-    onBlur(editor) {
-      console.log('onBlur', editor.getHtml())
-      this.$emit('edit-value', editor.getHtml())
+    onBlur () {
+      this.$emit('edit-value', this.getHtml())
     },
-    clean() {
-      this.editor.clear()
+    getHtml () {
+      return this.editor ? this.editor.getHtml() : ''
     },
-    conSuccess(file, res) {
-      this.message = `${file.name} 上传出错`
-      this.color = 'success'
-      this.snackbar = true
-      console.log(`${file.name} 上传成功`, res)
+    /** 供父组件调用：清空内容 */
+    clean () {
+      if (this.editor) {
+        this.editor.clear()
+        this.$emit('edit-value', '')
+      }
     },
-    conError(file, err, res) {
-      this.message = `${file.name} 上传出错`
-      this.color = 'error'
-      this.snackbar = true
-      console.log(`${file.name} 上传出错`, err, res)
+    destroyEditor () {
+      if (this.editor) {
+        this.editor.destroy()
+        this.editor = null
+      }
     }
   }
 }
 </script>
 
 <style src="@wangeditor/editor/dist/css/style.css"></style>
+
+<style scoped>
+.wang-editor {
+  overflow: hidden;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+}
+
+.wang-editor__toolbar {
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface));
+}
+
+.wang-editor__body {
+  background: rgb(var(--v-theme-surface));
+}
+
+.wang-editor :deep(.w-e-text-container) {
+  background: rgb(var(--v-theme-surface));
+}
+</style>

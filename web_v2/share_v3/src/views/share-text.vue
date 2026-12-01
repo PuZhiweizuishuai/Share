@@ -1,90 +1,102 @@
 <template>
-  <v-container class="share-text-page">
-    <div v-if="showShareRes">
-      <!-- 分享信息头部 -->
-      <div class="text-hero">
-        <div class="text-hero__icon">
-          <v-icon icon="mdi-text-box-outline" size="30"></v-icon>
-        </div>
-        <div class="text-hero__body">
-          <div class="text-hero__label">好友分享给你的内容</div>
-          <h1 class="text-hero__title">文本分享</h1>
-          <div class="text-hero__meta">
-            <span v-if="item.createTime" class="meta-pill">
-              <v-icon size="14" icon="mdi-clock-outline"></v-icon>
-              {{ formateTimeToChinese(item.createTime) }}
-            </span>
-            <span class="meta-pill">
-              <v-icon size="14" icon="mdi-pen-outline"></v-icon>
-              {{ item.editType == 1 ? '富文本' : 'Markdown' }}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <!-- 内容工具条 -->
-      <div class="content-toolbar">
-        <v-tooltip text="为保护媒体资源，如果视频或图片不显示，请点击此按钮" location="left">
-          <template v-slot:activator="{ props }">
-            <v-btn v-bind="props" size="small" variant="tonal" color="primary" @click="addLinkKey()">
-              <v-icon icon="mdi-refresh-circle" start></v-icon>
-              重新加载媒体
-            </v-btn>
-          </template>
-        </v-tooltip>
-      </div>
-
-      <!-- 正文内容 -->
-      <v-card class="content-card" elevation="0">
-        <v-card-text>
-          <ShowHtml v-if="item.editType == 1" :text="item.data" :key="editKey" />
-          <ShowMarkdown
-            v-if="item.editType == 0"
-            :markdown="item.data"
-            :speech="false"
-            :key="editKey"
-          />
-        </v-card-text>
-      </v-card>
+  <div class="page-shell share-page">
+    <!-- 加载中 -->
+    <div v-if="loadState === 'loading'">
+      <v-skeleton-loader type="heading, article" class="mb-4"></v-skeleton-loader>
+      <v-skeleton-loader type="paragraph, paragraph, text"></v-skeleton-loader>
     </div>
 
-    <!-- 密码输入弹框 -->
-    <v-dialog persistent v-model="showShareDialog" max-width="440">
-      <v-card class="pwd-dialog">
-        <div class="pwd-dialog__head">
-          <div class="pwd-dialog__icon">
-            <v-icon icon="mdi-lock-outline" size="28"></v-icon>
-          </div>
-          <div class="pwd-dialog__title">这份分享设置了密码</div>
-          <div class="pwd-dialog__subtitle">请输入密码后查看内容</div>
-        </div>
-        <v-card-text>
-          <v-text-field
-            v-model="userSeeKey"
-            placeholder="请输入密码"
-            label="密码"
-            variant="outlined"
-            prepend-inner-icon="mdi-key-variant"
-            clearable
-            @keyup.enter="getShareData()"
-          />
+    <!-- 加载失败 / 分享不存在 -->
+    <EmptyState
+      v-else-if="loadState === 'error'"
+      icon="mdi-link-off"
+      title="这份分享不存在或已失效"
+      :subtitle="errorMessage"
+    >
+      <v-btn color="primary" variant="flat" prepend-icon="mdi-home-outline" to="/">返回首页</v-btn>
+    </EmptyState>
+
+    <!-- 正文 -->
+    <template v-else>
+      <PageHeader
+        title="文本分享"
+        subtitle="好友分享给你的一段内容"
+        icon="mdi-text-box-outline"
+        :chips="chips"
+      >
+        <template #actions>
+          <v-tooltip text="为保护媒体资源，如视频或图片不显示，可点击此按钮重新加载" location="bottom">
+            <template #activator="{ props }">
+              <v-btn
+                v-bind="props"
+                variant="tonal"
+                color="primary"
+                prepend-icon="mdi-refresh"
+                @click="addLinkKey"
+              >
+                重新加载媒体
+              </v-btn>
+            </template>
+          </v-tooltip>
+        </template>
+      </PageHeader>
+
+      <v-card class="mt-4">
+        <v-card-text class="pa-4 pa-sm-6">
+          <ShowHtml v-if="item.editType == 1" :key="`html-${editKey}`" :text="item.data"></ShowHtml>
+          <ShowMarkdown
+            v-else
+            :key="`md-${editKey}`"
+            :markdown="item.data"
+            :speech="false"
+          ></ShowMarkdown>
         </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn color="green darken-1" text @click="showShareDialog = false"> 放弃 </v-btn>
-          <v-btn color="primary" variant="flat" @click="getShareData()"> 确认 </v-btn>
-        </v-card-actions>
       </v-card>
-    </v-dialog>
-  </v-container>
+    </template>
+
+    <!-- 访问密码 -->
+    <AppDialog
+      v-model="showShareDialog"
+      persistent
+      title="这份分享设置了密码"
+      subtitle="请输入访问密码后查看内容"
+      icon="mdi-lock-outline"
+      :max-width="440"
+    >
+      <v-text-field
+        v-model="userSeeKey"
+        label="访问密码"
+        prepend-inner-icon="mdi-key-variant"
+        :error-messages="passwordError"
+        clearable
+        autofocus
+        @keyup.enter="getShareData"
+      ></v-text-field>
+
+      <template #actions>
+        <v-btn variant="text" @click="goHome">返回首页</v-btn>
+        <v-spacer></v-spacer>
+        <v-btn color="primary" variant="flat" :loading="verifying" @click="getShareData">确认</v-btn>
+      </template>
+    </AppDialog>
+  </div>
 </template>
 
 <script>
+import { defineAsyncComponent } from 'vue'
 import ShowMarkdown from '@/components/vditor/show-markdown.vue'
-import ShowHtml from '@/components/wangeditor/show-html.vue'
+import PageHeader from '@/components/ui/page-header.vue'
+import EmptyState from '@/components/ui/empty-state.vue'
+import AppDialog from '@/components/ui/app-dialog.vue'
+import { formatDateTime, friendlyError } from '@/utils/format'
+
+// 富文本展示依赖体积较大的 wangEditor，按需加载
+const ShowHtml = defineAsyncComponent(() => import('@/components/wangeditor/show-html.vue'))
+
 export default {
-  components: { ShowMarkdown, ShowHtml },
-  data() {
+  name: 'ShareTextPage',
+  components: { ShowMarkdown, ShowHtml, PageHeader, EmptyState, AppDialog },
+  data () {
     return {
       item: {
         data: '',
@@ -92,226 +104,107 @@ export default {
       },
       userSeeKey: '',
       showShareDialog: false,
-      showShareRes: false,
+      loadState: 'loading',
+      errorMessage: '链接可能已过期，或分享者已取消分享。',
+      passwordError: '',
+      verifying: false,
       editKey: 0
     }
   },
-  created() {
+  computed: {
+    chips () {
+      const result = []
+      if (this.item.createTime) {
+        result.push({ icon: 'mdi-clock-outline', text: formatDateTime(this.item.createTime) })
+      }
+      result.push({
+        icon: this.item.editType == 1 ? 'mdi-format-text' : 'mdi-language-markdown',
+        text: this.item.editType == 1 ? '富文本' : 'Markdown',
+        color: 'secondary'
+      })
+      if (this.item.haveUserSeeKey) {
+        result.push({ icon: 'mdi-lock-outline', text: '已加密', color: 'warning' })
+      }
+      return result
+    }
+  },
+  created () {
     this.getShare()
   },
   methods: {
-    formateTimeToChinese(date) {
-      if (date === '' || date == null) {
-        return ''
-      }
-      const da = new Date(date)
-      return (
-        da.getFullYear() +
-        '年' +
-        (da.getMonth() + 1) +
-        '月' +
-        da.getDate() +
-        '日 ' +
-        da.getHours() +
-        '时' +
-        da.getMinutes() +
-        '分'
-      )
+    goHome () {
+      this.$router.push('/')
     },
-    getShare() {
+
+    getShare () {
+      this.loadState = 'loading'
       this.httpGet(`/public/share/check?id=${this.$route.params.id}`, (json) => {
-        if (json.status == 200) {
-          if (json.data) {
-            this.showShareDialog = true
-          } else {
-            this.getShareData()
-          }
+        if (json.status !== 200 || !json.data) {
+          // 无法访问的分享（不存在 / 已被取消）
+          this.loadState = 'error'
+          this.errorMessage = friendlyError(json.message, '链接可能已过期，或分享者已取消分享。')
+          return
+        }
+
+        if (json.data) {
+          // 需要密码：保持骨架屏，弹窗输入后加载正文
+          this.showShareDialog = true
+          this.loadState = 'loading'
         } else {
-          this.$router.push('/')
+          this.getShareData()
         }
       })
     },
-    getShareData() {
-      this.httpPost(
-        `/public/share/get`,
-        { url: this.$route.params.id, userSeeKey: this.userSeeKey },
-        (json) => {
-          if (json.data != null) {
-            this.item = json.data
-            this.editKey++
-            this.showShareRes = true
-            this.showShareDialog = false
+
+    getShareData () {
+      this.verifying = true
+      this.passwordError = ''
+      this.httpPost('/public/share/get', {
+        url: this.$route.params.id,
+        userSeeKey: this.userSeeKey
+      }, (json) => {
+        this.verifying = false
+
+        if (json.data) {
+          this.item = json.data
+          this.editKey++
+          this.loadState = 'ready'
+          this.showShareDialog = false
+          // 等正文渲染完成后再为媒体补上访问口令
+          this.$nextTick(() => this.addLinkKey())
+        } else {
+          if (this.showShareDialog) {
+            this.passwordError = friendlyError(json.message, '密码不正确，请重新输入')
           } else {
-            //
+            this.loadState = 'error'
+            this.errorMessage = friendlyError(json.message, '内容加载失败，请稍后重试。')
           }
         }
-      )
+      })
     },
-    addLinkKey() {
-      // 为链接增加key
-      let videoList = document.querySelectorAll('video')
-      for (let i = 0; i < videoList.length; i++) {
-        if (videoList[i].src.includes(`${location.origin}/api/upload/file/`)) {
-          videoList[i].src = `${videoList[i].src}?type=inline&key=${encodeURIComponent(
-            this.item.userSeeKey
-          )}`
-        }
-      }
-      let imgList = document.querySelectorAll('img')
-      for (let i = 0; i < imgList.length; i++) {
-        if (imgList[i].src.includes(`${location.origin}/api/upload/file/`)) {
-          imgList[i].src = `${imgList[i].src}?type=inline&key=${encodeURIComponent(
-            this.item.userSeeKey
-          )}`
-        }
-      }
-      let alinkList = document.querySelectorAll('a')
-      for (let i = 0; i < alinkList.length; i++) {
-        if (alinkList[i].href.includes(`${location.origin}/api/upload/file/`)) {
-          alinkList[i].href = `${alinkList[i].href}?type=inline&key=${encodeURIComponent(
-            this.item.userSeeKey
-          )}`
-        }
-      }
-      let sourceList = document.querySelectorAll('source')
 
-      for (let i = 0; i < sourceList.length; i++) {
-        if (sourceList[i].src.includes(`${location.origin}/api/upload/file/`)) {
-          sourceList[i].src = `${sourceList[i].src}?type=inline&key=${encodeURIComponent(
-            this.item.userSeeKey
-          )}`
+    /** 为受保护的媒体 / 链接追加访问口令 */
+    addLinkKey () {
+      const key = encodeURIComponent(this.item.userSeeKey || '')
+      const prefix = `${location.origin}/api/upload/file/`
+      const append = (element, attribute) => {
+        const value = element[attribute]
+        if (typeof value === 'string' && value.includes(prefix) && !value.includes('type=inline&key=')) {
+          element[attribute] = `${value}?type=inline&key=${key}`
         }
       }
+
+      document.querySelectorAll('video').forEach((el) => append(el, 'src'))
+      document.querySelectorAll('img').forEach((el) => append(el, 'src'))
+      document.querySelectorAll('a').forEach((el) => append(el, 'href'))
+      document.querySelectorAll('source').forEach((el) => append(el, 'src'))
     }
   }
 }
 </script>
 
 <style scoped>
-/* ===== 分享信息头部 ===== */
-.text-hero {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 26px 30px;
-  margin-bottom: 12px;
-  border-radius: 16px;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  background: rgba(var(--v-theme-primary), 0.05);
-}
-
-.text-hero__icon {
-  flex-shrink: 0;
-  width: 64px;
-  height: 64px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 16px;
-  color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.1);
-}
-
-.text-hero__body {
-  min-width: 0;
-  flex: 1;
-}
-
-.text-hero__label {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-  letter-spacing: 1px;
-}
-
-.text-hero__title {
-  font-size: clamp(18px, 2.6vw, 26px);
-  font-weight: 700;
-  line-height: 1.35;
-  color: rgba(0, 0, 0, 0.87);
-  margin: 4px 0 10px;
-}
-
-.text-hero__meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.meta-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-primary), 0.1);
-  color: rgba(0, 0, 0, 0.6);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-/* ===== 内容工具条 ===== */
-.content-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
-}
-
-/* ===== 正文卡片 ===== */
-.content-card {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 16px;
-}
-
-/* ===== 密码弹框 ===== */
-.pwd-dialog {
-  border-radius: 16px;
-  padding-top: 8px;
-}
-
-.pwd-dialog__head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-top: 20px;
-  text-align: center;
-}
-
-.pwd-dialog__icon {
-  width: 56px;
-  height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
-  margin-bottom: 6px;
-}
-
-.pwd-dialog__title {
-  font-size: 17px;
-  font-weight: 600;
-  color: rgba(0, 0, 0, 0.8);
-}
-
-.pwd-dialog__subtitle {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-/* ===== 移动端适配 ===== */
-@media (max-width: 600px) {
-  .text-hero {
-    padding: 18px;
-    gap: 12px;
-  }
-
-  .text-hero__icon {
-    width: 52px;
-    height: 52px;
-    border-radius: 12px;
-  }
+.share-page {
+  max-width: 920px;
 }
 </style>

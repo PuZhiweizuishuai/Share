@@ -1,36 +1,36 @@
 <template>
-  <div>
-    <div ref="artplayer" class="artplayer-box" />
-  </div>
+  <div ref="artplayer" class="artplayer-box" />
 </template>
 
 <script>
 import Artplayer from 'artplayer'
+
 export default {
-  name: 'Play',
+  name: 'VideoPlayer',
   props: {
     video: {
       type: Object,
-      default: () => {}
+      default: () => ({})
     }
   },
-  data() {
+  data () {
     return {
-      videoData: this.video,
       art: null
     }
   },
-  mounted() {
+  mounted () {
     this.init()
   },
-  beforeUnmount() {
-    if (this.art) {
-      this.art.destroy(false)
-      this.art = null
-    }
+  beforeUnmount () {
+    this.destroy()
   },
   methods: {
-    init() {
+    init () {
+      const data = this.video || {}
+      if (!this.$refs.artplayer || !data.path) {
+        return
+      }
+
       this.art = new Artplayer({
         container: this.$refs.artplayer,
         lang: 'zh-cn',
@@ -39,9 +39,8 @@ export default {
         fullscreen: true,
         fullscreenWeb: true,
         pip: true,
-        url: `${this.videoData.path}?filename=${encodeURIComponent(
-          this.videoData.uploadFilename
-        )}&type=inline&key=${encodeURIComponent(this.videoData.userSeeKey)}`,
+        playsInline: true,
+        url: `${data.path}?filename=${encodeURIComponent(data.uploadFilename)}&type=inline&key=${encodeURIComponent(data.userSeeKey || '')}`,
         contextmenu: [
           {
             html: '不挂高数出品',
@@ -52,13 +51,23 @@ export default {
           }
         ]
       })
+    },
+    destroy () {
+      if (this.art) {
+        this.art.destroy(false)
+        this.art = null
+      }
     }
   }
 }
 </script>
 
-<style>
+<style scoped>
 .artplayer-box {
-  height: 500px;
+  width: 100%;
+  height: min(56vw, 480px);
+  min-height: 220px;
+  border-radius: 12px;
+  overflow: hidden;
 }
 </style>

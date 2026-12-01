@@ -1,144 +1,137 @@
 <template>
   <div class="view-log">
-    <!-- 统计栏 -->
-    <div class="view-log__summary">
-      <v-icon size="18" icon="mdi-eye-outline"></v-icon>
-      <span>
-        这份分享已被查看 <strong>{{ total }}</strong> 次
-      </span>
+    <div class="view-log__head">
+      <v-chip prepend-icon="mdi-eye-outline" color="primary" variant="tonal">
+        共被查看 {{ total }} 次
+      </v-chip>
+      <v-spacer></v-spacer>
+      <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="getViewList">
+        刷新
+      </v-btn>
     </div>
 
-    <!-- 加载骨架 -->
     <template v-if="loading">
       <v-skeleton-loader
-        v-for="i in 5"
+        v-for="i in 4"
         :key="i"
-        type="list-item-two-line"
-        class="mb-2 sk"
-        rounded="lg"
-      />
+        type="list-item-avatar-two-line"
+        class="mb-2"
+      ></v-skeleton-loader>
     </template>
 
     <template v-else>
-      <!-- 日志列表 -->
-      <template v-if="viewList.length > 0">
-        <div v-for="(item, index) in viewList" :key="index" class="log-row">
-          <div class="log-row__icon">
-            <v-icon size="18" icon="mdi-earth"></v-icon>
-          </div>
-          <div class="log-row__body">
-            <div class="log-row__main">
-              <span class="log-ip">{{ item.ip }}</span>
-              <span v-if="item.city" class="log-city">
-                <v-icon size="12" icon="mdi-map-marker-outline"></v-icon>
-                {{ item.city }}
-              </span>
-            </div>
-            <div class="log-row__sub">
-              <v-tooltip location="top" :text="item.ua || '未知设备'">
-                <template v-slot:activator="{ props }">
-                  <span v-bind="props">{{ parseUa(item.ua) }}</span>
-                </template>
-              </v-tooltip>
-            </div>
-          </div>
-          <div class="log-row__time">{{ formatShort(item.viewTime) }}</div>
-        </div>
-      </template>
+      <v-alert v-if="error" type="error" variant="tonal" density="compact">
+        {{ error }}
+      </v-alert>
 
-      <!-- 空状态 -->
-      <div v-else class="log-empty">
-        <v-icon icon="mdi-eye-off-outline" size="44" class="log-empty__icon"></v-icon>
-        <div class="log-empty__text">还没有人查看过这份分享</div>
-      </div>
+      <v-list v-else-if="viewList.length > 0" class="view-log__list" lines="two">
+        <v-list-item v-for="(item, index) in viewList" :key="index">
+          <template #prepend>
+            <v-avatar color="primary" variant="tonal" size="36">
+              <v-icon size="18" icon="mdi-earth"></v-icon>
+            </v-avatar>
+          </template>
 
-      <!-- 分页 -->
-      <div v-if="pageCount > 1" class="text-center mt-4">
-        <v-pagination
-          color="blue"
-          v-model="page"
-          :length="pageCount"
-          :total-visible="5"
-          rounded="circle"
-          @update:modelValue="pageChange"
-        />
+          <v-list-item-title class="view-log__ip">
+            {{ item.ip }}
+            <v-chip v-if="item.city" size="x-small" variant="tonal" class="ml-2">
+              {{ item.city }}
+            </v-chip>
+          </v-list-item-title>
+
+          <v-list-item-subtitle>{{ parseUa(item.ua) }}</v-list-item-subtitle>
+
+          <template #append>
+            <span class="view-log__time">{{ formatShortDateTime(item.viewTime) }}</span>
+          </template>
+        </v-list-item>
+      </v-list>
+
+      <EmptyState
+        v-else
+        icon="mdi-eye-off-outline"
+        title="还没有人查看过这份分享"
+        subtitle="分享出去后，这里会显示访问记录。"
+      ></EmptyState>
+
+      <div v-if="pageCount > 1" class="d-flex justify-center mt-4">
+        <v-pagination v-model="page" :length="pageCount" @update:model-value="pageChange"></v-pagination>
       </div>
     </template>
-
-    <v-snackbar
-      v-model="snackbar"
-      :color="'success'"
-      :timeout="3000"
-      :top="true"
-    >
-      {{ message }}
-    </v-snackbar>
   </div>
 </template>
 
 <script>
+import EmptyState from '@/components/ui/empty-state.vue'
+import { formatShortDateTime } from '@/utils/format'
+
 export default {
-  name: 'viewLogTable',
+  name: 'ViewLogTable',
+  components: { EmptyState },
   props: {
     types: {
       type: Number,
-      default: () => {
-        return 0
-      }
+      default: 0
     },
     target: {
       type: Number,
-      default: () => {
-        return 0
-      }
-    },
+      default: 0
+    }
   },
-  data() {
+  data () {
     return {
       viewList: [],
       page: 1,
       size: 15,
-      type: this.types,
-      targetId: this.target,
       total: 0,
       pageCount: 0,
       loading: true,
-      snackbar: false,
-      message: ''
+      error: ''
     }
   },
-  created() {
+  created () {
     this.getViewList()
   },
   methods: {
-    pageChange(data) {
-      this.loading = true
-      this.page = data
+    formatShortDateTime,
+
+    pageChange (page) {
+      this.page = page
       this.getViewList()
     },
-    getViewList() {
-      this.httpGet(`/admin/viewlog/list?type=${this.type}&targetId=${this.targetId}&page=${this.page}&size=${this.size}`, (json)=>{
-        if (json.status === 200) {
-          this.viewList = json.data.content
-          this.total = json.data.page.totalElements
-          this.pageCount = json.data.page.totalPages
+
+    getViewList () {
+      this.loading = true
+      this.error = ''
+      this.httpGet(
+        `/admin/viewlog/list?type=${this.types}&targetId=${this.target}&page=${this.page}&size=${this.size}`,
+        (json) => {
           this.loading = false
-        } else {
-          //
-          this.loading = false
+
+          if (json.status !== 200) {
+            this.error = json.message || '查看记录加载失败'
+            return
+          }
+
+          const data = json.data || {}
+          this.viewList = data.content || []
+          this.total = data.page?.totalElements || 0
+          this.pageCount = data.page?.totalPages || 0
         }
-      })
+      )
     },
-    // 从 UA 中解析出浏览器与操作系统简称
-    parseUa(ua) {
+
+    // 从 UA 中解析浏览器与操作系统
+    parseUa (ua) {
       if (!ua) {
         return '未知设备'
       }
+
       let browser = ''
       if (ua.includes('MicroMessenger')) {
         browser = '微信'
       } else if (ua.includes('QQBrowser')) {
-        browser = 'QQ浏览器'
+        browser = 'QQ 浏览器'
       } else if (ua.includes('Edg/')) {
         browser = 'Edge'
       } else if (ua.includes('OPR/') || ua.includes('Opera')) {
@@ -150,6 +143,7 @@ export default {
       } else if (ua.includes('Safari/')) {
         browser = 'Safari'
       }
+
       let os = ''
       if (ua.includes('Windows')) {
         os = 'Windows'
@@ -162,159 +156,43 @@ export default {
       } else if (ua.includes('Linux')) {
         os = 'Linux'
       }
-      const text = [os, browser].filter(Boolean).join(' · ')
-      return text || '未知设备'
-    },
-    formatShort(date) {
-      if (date === '' || date == null) {
-        return ''
-      }
-      const da = new Date(date)
-      const pad = (n) => (n < 10 ? '0' + n : '' + n)
-      return (
-        da.getFullYear() +
-        '-' +
-        pad(da.getMonth() + 1) +
-        '-' +
-        pad(da.getDate()) +
-        ' ' +
-        pad(da.getHours()) +
-        ':' +
-        pad(da.getMinutes())
-      )
-    },
+
+      return [os, browser].filter(Boolean).join(' · ') || '未知设备'
+    }
   }
-};
+}
 </script>
 
 <style scoped>
-/* ===== 统计栏 ===== */
-.view-log__summary {
-  display: inline-flex;
+.view-log__head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(var(--v-theme-primary), 0.08);
-  color: rgba(0, 0, 0, 0.65);
-  font-size: 13px;
+  gap: 8px;
   margin-bottom: 12px;
 }
 
-.view-log__summary strong {
-  color: rgb(var(--v-theme-primary));
-  font-size: 15px;
-}
-
-.sk {
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-/* ===== 日志行 ===== */
-.log-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
+.view-log__list {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 12px;
-  border: 1px solid rgba(0, 0, 0, 0.06);
-  margin-bottom: 8px;
-  transition: border-color 0.2s ease, background-color 0.2s ease;
-}
-
-.log-row:hover {
-  border-color: rgba(25, 118, 210, 0.3);
-  background: rgba(var(--v-theme-primary), 0.03);
-}
-
-.log-row__icon {
-  flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: rgba(var(--v-theme-primary), 0.08);
-  color: rgb(var(--v-theme-primary));
-}
-
-.log-row__body {
-  flex: 1;
-  min-width: 0;
-}
-
-.log-row__main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.log-ip {
-  font-size: 13.5px;
-  font-weight: 600;
-  font-family: 'JetBrains Mono', Consolas, monospace;
-  color: rgba(0, 0, 0, 0.8);
-}
-
-.log-city {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.05);
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.55);
-}
-
-.log-row__sub {
-  margin-top: 3px;
-  font-size: 12px;
-  color: rgba(0, 0, 0, 0.4);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: default;
 }
 
-.log-row__time {
-  flex-shrink: 0;
+.view-log__list :deep(.v-list-item) {
+  border-bottom: 1px solid rgba(var(--v-border-color), 0.6);
+}
+
+.view-log__list :deep(.v-list-item:last-child) {
+  border-bottom: none;
+}
+
+.view-log__ip {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 13.5px;
+}
+
+.view-log__time {
   font-size: 12px;
-  color: rgba(0, 0, 0, 0.45);
+  color: rgba(var(--v-theme-on-surface), 0.55);
   white-space: nowrap;
-}
-
-/* ===== 空状态 ===== */
-.log-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 40px 16px;
-  text-align: center;
-  border: 1.5px dashed rgba(0, 0, 0, 0.12);
-  border-radius: 12px;
-}
-
-.log-empty__icon {
-  opacity: 0.35;
-}
-
-.log-empty__text {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-/* ===== 移动端适配 ===== */
-@media (max-width: 600px) {
-  .log-row {
-    flex-wrap: wrap;
-  }
-
-  .log-row__time {
-    margin-left: auto;
-  }
 }
 </style>

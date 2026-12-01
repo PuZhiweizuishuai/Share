@@ -1,5 +1,5 @@
 <template>
-  <div id="aplayer" />
+  <div ref="host" class="voice-player" />
 </template>
 
 <script>
@@ -7,41 +7,54 @@ import APlayer from 'aplayer'
 import 'aplayer/dist/APlayer.min.css'
 
 export default {
+  name: 'VoicePlayer',
   props: {
     voice: {
       type: Object,
-      default: () => {}
+      default: () => ({})
     }
   },
-  data() {
+  data () {
     return {
-      ap: null,
-      vioceData: this.voice
+      ap: null
     }
   },
-  mounted() {
+  mounted () {
     this.init()
   },
+  beforeUnmount () {
+    this.destroy()
+  },
   methods: {
-    init() {
+    init () {
+      const data = this.voice || {}
+      if (!this.$refs.host) {
+        return
+      }
+
       this.ap = new APlayer({
-        container: document.querySelector('#aplayer'),
+        container: this.$refs.host,
         audio: [
           {
-            name: this.vioceData.uploadFilename,
-            url: `${this.vioceData.path}?filename=${encodeURIComponent(
-              this.vioceData.uploadFilename
-            )}&type=inline&key=${encodeURIComponent(this.vioceData.userSeeKey)}`
+            name: data.uploadFilename || '音频',
+            artist: '',
+            url: `${data.path}?filename=${encodeURIComponent(data.uploadFilename)}&type=inline&key=${encodeURIComponent(data.userSeeKey || '')}`
           }
         ]
       })
     },
-    destroy() {
-      this.ap.destroy()
+    destroy () {
+      if (this.ap) {
+        this.ap.destroy()
+        this.ap = null
+      }
     }
   }
 }
 </script>
 
-<style>
+<style scoped>
+.voice-player {
+  width: 100%;
+}
 </style>

@@ -11,6 +11,9 @@ import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 import { defineConfig } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
 
+// 后端地址：开发环境通过代理转发，避免浏览器跨域与自签名证书问题
+const API_TARGET = 'https://192.168.0.100:8081'
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
@@ -27,12 +30,17 @@ export default defineConfig({
       },
     }),
     Components(),
+    // 使用国内镜像加载 Google Fonts，避免 fonts.googleapis.com 无法访问
     Fonts({
       google: {
         families: [{
           name: 'Roboto',
-          styles: 'wght@100;300;400;500;700;900',
+          styles: 'wght@300;400;500;700',
         }],
+        fontBaseUrl: 'https://fonts.font.im/css2',
+        preconnectUrl: 'https://fonts.gstatic.font.im/',
+        display: 'swap',
+        injectTo: 'head',
       },
     }),
     AutoImport({
@@ -63,15 +71,40 @@ export default defineConfig({
   },
   server: {
     https: false,
+    host: true,
     proxy: {
-      '/api': { // 配置需要代理的路径 --> 这里的意思是代理http://localhost:80/api/后的所有路由
-        target: 'http://192.168.0.100:18081/api', // 目标地址 --> 服务器地址
-        changeOrigin: true, // 允许跨域
-        ws: true,  // 允许websocket代理
-        // 重写路径 --> 作用与vue配置pathRewrite作用相同
-        rewrite: (path) => path.replace(/^\/api/, "")
+      // 把 /api/** 代理到后端，前端代码统一使用 /api 前缀
+      '/api': {
+        target: API_TARGET,
+        changeOrigin: true,
+        secure: false, // 后端使用自签名证书时忽略证书校验
+        ws: true,
       }
-     },
-     port: 3000
+    },
+    port: 3000
+  },
+  preview: {
+    port: 4173,
+    proxy: {
+      '/api': {
+        target: API_TARGET,
+        changeOrigin: true,
+        secure: false,
+      }
+    }
+  },
+  build: {
+    chunkSizeWarningLimit: 1400,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // 编辑器体积较大，单独拆包，首屏只在需要时加载
+          vditor: ['vditor'],
+          wangeditor: ['@wangeditor/editor', '@wangeditor/editor-for-vue'],
+          vuetify: ['vuetify'],
+          vendor: ['vue', 'vue-router', 'pinia', 'vue-cookies', 'crypto-js', 'qrcode'],
+        }
+      }
+    }
   }
 })

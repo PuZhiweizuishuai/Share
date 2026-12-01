@@ -1,118 +1,122 @@
 <template>
   <div class="file-search-list">
-    <!-- 文件结果卡片 -->
     <template v-if="fileList.length > 0">
-      <v-card v-for="item in fileList" :key="item.id" class="file-card" elevation="0">
-        <div class="file-item">
-          <!-- 文件类型图标 -->
-          <div class="file-icon" :style="iconStyle(item.uploadFilename)">
-            <v-icon :icon="fileMeta(item.uploadFilename).icon" size="26"></v-icon>
-          </div>
+      <v-card
+        v-for="item in fileList"
+        :key="item.id"
+        class="file-card"
+        variant="flat"
+        border
+      >
+        <div class="file-row">
+          <v-avatar
+            :style="fileIconStyle(item.uploadFilename)"
+            size="46"
+            rounded="lg"
+            variant="flat"
+            class="file-row__icon"
+          >
+            <v-icon :icon="fileMeta(item.uploadFilename).icon" size="24"></v-icon>
+          </v-avatar>
 
-          <!-- 文件信息 -->
-          <div class="file-info">
-            <v-tooltip
-              v-if="item.uploadFilename.length >= 40"
-              location="top"
-              :text="item.uploadFilename"
-            >
-              <template v-slot:activator="{ props }">
-                <div v-bind="props" class="file-name" style="cursor: default">
-                  {{ showFileName(item.uploadFilename) }}
-                </div>
-              </template>
-            </v-tooltip>
-            <div v-else class="file-name" :title="item.uploadFilename">
-              {{ item.uploadFilename }}
+          <div class="file-row__main">
+            <div class="file-row__name" :title="item.uploadFilename">
+              {{ middleEllipsis(item.uploadFilename, 48, 24, 16) }}
             </div>
-
-            <div class="file-meta">
-              <span class="meta-item">
+            <div class="file-row__meta">
+              <span class="file-row__meta-item">
                 <v-icon size="14" icon="mdi-database-outline"></v-icon>
-                {{ showSize(item.size) }}
+                {{ formatSize(item.size) }}
               </span>
-              <span class="meta-item">
+              <span class="file-row__meta-item">
                 <v-icon size="14" icon="mdi-clock-outline"></v-icon>
-                {{ formateTimeToChinese(item.createTime) }}
+                {{ formatDateTime(item.createTime) }}
               </span>
-              <v-tooltip v-if="item.publicUser" location="top" text="点击查看共享状态">
-                <template v-slot:activator="{ props }">
-                  <span
-                    v-bind="props"
-                    class="meta-item meta-item--shared"
-                    @click="showShareStatus(item)"
-                  >
-                    <v-icon size="14" icon="mdi-share-variant-outline"></v-icon>
-                    已共享
-                  </span>
-                </template>
-              </v-tooltip>
+              <v-chip
+                v-if="item.publicUser"
+                size="x-small"
+                color="purple"
+                variant="tonal"
+                prepend-icon="mdi-share-variant-outline"
+                class="file-row__chip"
+                @click="showShareStatus(item)"
+              >
+                已共享
+              </v-chip>
+              <v-chip
+                v-if="item.haveUserSeeKey"
+                size="x-small"
+                color="warning"
+                variant="tonal"
+                prepend-icon="mdi-lock-outline"
+              >
+                加密
+              </v-chip>
             </div>
           </div>
 
-          <!-- 操作按钮 -->
-          <div class="file-actions">
-            <v-tooltip location="top" text="预览">
-              <template v-slot:activator="{ props }">
+          <div class="file-row__actions">
+            <v-tooltip text="预览">
+              <template #activator="{ props }">
                 <v-btn
                   v-bind="props"
-                  icon
+                  icon="mdi-eye-outline"
                   variant="text"
                   size="small"
-                  color="teal"
+                  color="primary"
+                  aria-label="预览"
                   :href="`${item.path}?filename=${encodeURIComponent(item.uploadFilename)}&type=inline`"
                   target="_blank"
-                >
-                  <v-icon icon="mdi-eye-outline"></v-icon>
-                </v-btn>
+                  rel="noopener noreferrer"
+                ></v-btn>
               </template>
             </v-tooltip>
-            <v-tooltip location="top" text="下载">
-              <template v-slot:activator="{ props }">
+
+            <v-tooltip text="下载">
+              <template #activator="{ props }">
                 <v-btn
                   v-bind="props"
-                  icon
+                  icon="mdi-download-outline"
                   variant="text"
                   size="small"
                   color="success"
+                  aria-label="下载"
                   :href="`${item.path}?filename=${encodeURIComponent(item.uploadFilename)}&type=attachment`"
                   target="_blank"
-                >
-                  <v-icon icon="mdi-download-outline"></v-icon>
-                </v-btn>
+                  rel="noopener noreferrer"
+                ></v-btn>
               </template>
             </v-tooltip>
+
             <template v-if="showShareBtn">
               <v-tooltip
                 v-if="item.publicUser == false || item.publicUser == null"
-                location="top"
                 text="分享"
               >
-                <template v-slot:activator="{ props }">
+                <template #activator="{ props }">
                   <v-btn
                     v-bind="props"
-                    icon
+                    icon="mdi-share-variant-outline"
                     variant="text"
                     size="small"
-                    color="primary"
-                    @click="showShareInfo(item)"
-                  >
-                    <v-icon icon="mdi-share-variant-outline"></v-icon>
-                  </v-btn>
+                    color="purple"
+                    aria-label="分享"
+                    @click="openShareDialog(item)"
+                  ></v-btn>
                 </template>
               </v-tooltip>
-              <v-tooltip location="top" text="删除">
-                <template v-slot:activator="{ props }">
+
+              <v-tooltip text="删除">
+                <template #activator="{ props }">
                   <v-btn
                     v-bind="props"
-                    icon
+                    icon="mdi-delete-outline"
                     variant="text"
                     size="small"
                     color="error"
-                    @click="showDeleteDialog(item)"
-                  >
-                    <v-icon icon="mdi-delete-outline"></v-icon>
-                  </v-btn>
+                    aria-label="删除"
+                    @click="openDeleteDialog(item)"
+                  ></v-btn>
                 </template>
               </v-tooltip>
             </template>
@@ -121,606 +125,390 @@
       </v-card>
     </template>
 
-    <!-- 空状态 -->
-    <div v-else class="empty-state">
-      <v-icon icon="mdi-file-search-outline" size="64" class="empty-state__icon"></v-icon>
-      <div class="empty-state__title">没有找到匹配的文件分享</div>
-      <div class="empty-state__subtitle">换个关键词试试，或切换到文本分享看看</div>
-    </div>
+    <EmptyState
+      v-else
+      icon="mdi-file-search-outline"
+      title="没有找到匹配的文件"
+      subtitle="换个关键词试试，或切换到文本分享看看。"
+    ></EmptyState>
 
-    <!-- 删除弹框 -->
-    <v-dialog v-model="showDelete" max-width="440">
-      <v-card class="dlg">
-        <div class="dlg__head">
-          <div class="dlg__icon dlg__icon--error">
-            <v-icon icon="mdi-delete-alert-outline" size="28"></v-icon>
-          </div>
-          <div class="dlg__title">删除文件</div>
-          <div class="dlg__subtitle">删除后将无法恢复，请谨慎操作</div>
-        </div>
-        <v-card-text>
-          <div class="dlg__target" :title="deleteItemDate.uploadFilename">
-            <div
-              class="dlg__target-icon"
-              :style="iconStyle(deleteItemDate.uploadFilename)"
-            >
-              <v-icon
-                size="18"
-                :icon="fileMeta(deleteItemDate.uploadFilename).icon"
-              ></v-icon>
-            </div>
-            <span class="dlg__target-name">{{ deleteItemDate.uploadFilename }}</span>
-          </div>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="showDelete = false">放弃</v-btn>
-          <v-btn color="error" variant="flat" @click="deleteFile()">确认删除</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <!-- 分享弹框 -->
-    <v-dialog v-model="showShareDialog" max-width="460">
-      <v-card class="dlg">
-        <div class="dlg__head">
-          <div class="dlg__icon dlg__icon--primary">
-            <v-icon icon="mdi-share-variant-outline" size="28"></v-icon>
-          </div>
-          <div class="dlg__title">分享这份文件</div>
-          <div class="dlg__subtitle">分享后任何人均可通过链接查看</div>
-        </div>
-        <v-card-text>
-          <div class="dlg__target" :title="shareItem.uploadFilename">
-            <div class="dlg__target-icon" :style="iconStyle(shareItem.uploadFilename)">
-              <v-icon size="18" :icon="fileMeta(shareItem.uploadFilename).icon"></v-icon>
-            </div>
-            <span class="dlg__target-name">{{ shareItem.uploadFilename }}</span>
-          </div>
-          <v-switch
-            v-model="shareItem.haveUserSeeKey"
-            class="mt-2"
-            color="primary"
-            inset
-            hide-details
-            label="启用访问密码"
-          ></v-switch>
-          <v-text-field
-            v-show="shareItem.haveUserSeeKey"
-            v-model="shareItem.userSeeKey"
-            class="mt-2"
-            variant="outlined"
-            density="compact"
-            label="访问密码"
-            prepend-inner-icon="mdi-key-variant"
-            clearable
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="showShareDialog = false">放弃</v-btn>
-          <v-btn color="primary" variant="flat" @click="sendSaveShare()">立即分享</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <!-- 分享成功弹窗 -->
-    <v-dialog v-model="showseccussShareDialog" max-width="460">
-      <v-card class="dlg">
-        <div class="dlg__head">
-          <div class="dlg__icon dlg__icon--success">
-            <v-icon icon="mdi-check-circle-outline" size="28"></v-icon>
-          </div>
-          <div class="dlg__title">分享成功</div>
-          <div class="dlg__subtitle">复制下面的内容发送给你的好友吧</div>
-        </div>
-        <v-card-text>
-          <div class="dlg__link">{{ successShareInfo }}</div>
-          <v-btn class="mt-3" block variant="tonal" color="primary" @click="copy()">
-            <v-icon icon="mdi-content-copy" start></v-icon>
-            复制内容
-          </v-btn>
-        </v-card-text>
-      </v-card>
-    </v-dialog>
-
-    <!-- 查看取消分享弹窗 -->
-    <v-dialog v-model="showShareStatusDilog" max-width="1000">
-      <v-card class="dlg">
-        <div class="dlg__head">
-          <div class="dlg__icon dlg__icon--purple">
-            <v-icon icon="mdi-share-variant-outline" size="28"></v-icon>
-          </div>
-          <div class="dlg__title">分享状态</div>
-          <div class="dlg__subtitle">任何人都可通过此链接查看该文件</div>
-        </div>
-        <v-card-text>
-          <div class="dlg__link">{{ successShareInfo }}</div>
-          <div class="text-center mt-3">
-            <v-btn variant="tonal" color="primary" size="small" @click="copy()">
-              <v-icon icon="mdi-content-copy" start></v-icon>
-              复制链接
-            </v-btn>
-          </div>
-          <ViewLogTable
-            :target="showShareStatusItem.id"
-            :types="1"
-          ></ViewLogTable>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="showShareStatusDilog = false">关闭</v-btn>
-          <v-btn
-            color="error"
-            variant="flat"
-            v-if="showShareBtn"
-            @click="cancelShare()"
-          >
-            取消分享
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-    <v-snackbar
-      v-model="snackbar"
-      :color="'success'"
-      :timeout="3000"
-      :top="true"
+    <!-- 删除确认 -->
+    <ConfirmDialog
+      v-model="showDelete"
+      title="删除文件"
+      subtitle="删除后将无法恢复，请谨慎操作"
+      icon="mdi-delete-alert-outline"
+      confirm-text="确认删除"
+      :loading="deleting"
+      @confirm="deleteFile"
     >
+      <v-sheet class="target-box" color="surface-light">
+        <v-avatar :style="fileIconStyle(deleteTarget.uploadFilename)" size="34" rounded="lg">
+          <v-icon size="18" :icon="fileMeta(deleteTarget.uploadFilename).icon"></v-icon>
+        </v-avatar>
+        <span class="target-box__text">{{ deleteTarget.uploadFilename }}</span>
+      </v-sheet>
+    </ConfirmDialog>
+
+    <!-- 分享设置 -->
+    <AppDialog
+      v-model="showShareDialog"
+      title="分享这份文件"
+      subtitle="分享后任何拿到链接的人都可以下载"
+      icon="mdi-share-variant-outline"
+      max-width="480"
+    >
+      <v-sheet class="target-box mb-4" color="surface-light">
+        <v-avatar :style="fileIconStyle(shareItem.uploadFilename)" size="34" rounded="lg">
+          <v-icon size="18" :icon="fileMeta(shareItem.uploadFilename).icon"></v-icon>
+        </v-avatar>
+        <span class="target-box__text">{{ shareItem.uploadFilename }}</span>
+      </v-sheet>
+
+      <v-switch v-model="shareItem.haveUserSeeKey" label="启用访问密码" color="primary"></v-switch>
+
+      <v-text-field
+        v-show="shareItem.haveUserSeeKey"
+        v-model="shareItem.userSeeKey"
+        class="mt-2"
+        label="访问密码"
+        prepend-inner-icon="mdi-key-variant"
+        clearable
+      ></v-text-field>
+
+      <template #actions>
+        <v-spacer></v-spacer>
+        <v-btn variant="text" @click="showShareDialog = false">取消</v-btn>
+        <v-btn color="primary" variant="flat" :loading="sharing" @click="submitShare">立即分享</v-btn>
+      </template>
+    </AppDialog>
+
+    <!-- 分享结果 -->
+    <AppDialog
+      v-model="showSuccessDialog"
+      title="分享成功"
+      subtitle="复制下面的内容，发送给需要的人"
+      icon="mdi-check-circle-outline"
+      tone="success"
+      max-width="480"
+    >
+      <div class="share-link">{{ successShareInfo }}</div>
+      <v-btn class="mt-3" block variant="tonal" color="primary" prepend-icon="mdi-content-copy" @click="copy">
+        复制链接与密码
+      </v-btn>
+    </AppDialog>
+
+    <!-- 共享状态 -->
+    <AppDialog
+      v-model="showStatusDialog"
+      title="共享状态"
+      subtitle="任何拿到链接的人都可以下载这个文件"
+      icon="mdi-share-variant-outline"
+      tone="purple"
+      max-width="960"
+    >
+      <div class="share-link">{{ successShareInfo }}</div>
+
+      <div class="d-flex justify-center mt-3">
+        <v-btn variant="tonal" color="primary" size="small" prepend-icon="mdi-content-copy" @click="copy">
+          复制链接
+        </v-btn>
+      </div>
+
+      <v-divider class="my-4"></v-divider>
+
+      <ViewLogTable v-if="showStatusDialog" :target="statusItem.id" :types="1"></ViewLogTable>
+
+      <template #actions>
+        <v-spacer></v-spacer>
+        <v-btn variant="text" @click="showStatusDialog = false">关闭</v-btn>
+        <v-btn
+          v-if="showShareBtn"
+          color="error"
+          variant="flat"
+          :loading="cancelling"
+          @click="cancelShare"
+        >
+          取消分享
+        </v-btn>
+      </template>
+    </AppDialog>
+
+    <v-snackbar v-model="snackbar" :color="color">
       {{ message }}
     </v-snackbar>
   </div>
 </template>
 
 <script>
-import ViewLogTable from "@/components/view-log-list.vue";
+import ViewLogTable from '@/components/view-log-list.vue'
+import EmptyState from '@/components/ui/empty-state.vue'
+import AppDialog from '@/components/ui/app-dialog.vue'
+import ConfirmDialog from '@/components/ui/confirm-dialog.vue'
+import {
+  formatDateTime,
+  formatSize,
+  fileMeta,
+  fileIconStyle,
+  middleEllipsis
+} from '@/utils/format'
+import { copyText } from '@/utils/clipboard'
+
 export default {
-  name: "FileSearchList",
-  components: { ViewLogTable },
+  name: 'FileSearchList',
+  components: { ViewLogTable, EmptyState, AppDialog, ConfirmDialog },
   props: {
     fileList: {
       type: Array,
-      default: () => {
-        return [];
-      },
-    },
+      default: () => []
+    }
   },
-  data() {
+  data () {
     return {
-      showDelete: false,
-      deleteItemDate: {
-        uploadFilename: "",
-      },
-      snackbar: false,
-      message: "删除成功",
-      showShareDialog: false,
-      shareItem: {
-        haveUserSeeKey: false,
-        userSeeKey: "",
-      },
-      showseccussShareDialog: false,
-      successShareInfo: "",
       showShareBtn: false,
-      showShareStatusDilog: false,
-      showShareStatusItem: {},
-    };
+      showDelete: false,
+      deleteTarget: {},
+      deleting: false,
+      showShareDialog: false,
+      shareItem: {},
+      sharing: false,
+      showSuccessDialog: false,
+      successShareInfo: '',
+      showStatusDialog: false,
+      statusItem: {},
+      cancelling: false,
+      snackbar: false,
+      message: '',
+      color: 'success'
+    }
   },
-  created() {
-    this.checkLogin();
+  created () {
+    this.checkLogin()
   },
   methods: {
-    // 根据文件扩展名返回对应图标与配色
-    fileMeta(name) {
-      const ext = ((name || "").split(".").pop() || "").toLowerCase();
-      if (
-        ["jpg", "jpeg", "png", "gif", "bmp", "webp", "svg", "ico", "tif", "tiff"].includes(
-          ext
-        )
-      ) {
-        return { icon: "mdi-file-image-outline", color: "#AB47BC", bg: "rgba(171, 71, 188, 0.12)" };
-      }
-      if (["mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v"].includes(ext)) {
-        return { icon: "mdi-file-video-outline", color: "#EC407A", bg: "rgba(236, 64, 122, 0.12)" };
-      }
-      if (["mp3", "wav", "flac", "ape", "ogg", "m4a", "aac"].includes(ext)) {
-        return { icon: "mdi-file-music-outline", color: "#26A69A", bg: "rgba(38, 166, 154, 0.12)" };
-      }
-      if (["zip", "rar", "7z", "tar", "gz", "bz2", "xz"].includes(ext)) {
-        return { icon: "mdi-folder-zip-outline", color: "#FFA726", bg: "rgba(255, 167, 38, 0.14)" };
-      }
-      if (ext === "pdf") {
-        return { icon: "mdi-file-pdf-box", color: "#EF5350", bg: "rgba(239, 83, 80, 0.12)" };
-      }
-      if (["doc", "docx", "rtf"].includes(ext)) {
-        return { icon: "mdi-file-word-box", color: "#42A5F5", bg: "rgba(66, 165, 245, 0.12)" };
-      }
-      if (["xls", "xlsx", "csv"].includes(ext)) {
-        return { icon: "mdi-file-excel-box", color: "#66BB6A", bg: "rgba(102, 187, 106, 0.12)" };
-      }
-      if (["ppt", "pptx"].includes(ext)) {
-        return { icon: "mdi-file-powerpoint-box", color: "#FF7043", bg: "rgba(255, 112, 67, 0.12)" };
-      }
-      if (["txt", "md", "log", "json", "xml", "yml", "yaml"].includes(ext)) {
-        return { icon: "mdi-file-document-outline", color: "#78909C", bg: "rgba(120, 144, 156, 0.12)" };
-      }
-      if (["apk", "exe", "msi", "dmg", "iso"].includes(ext)) {
-        return { icon: "mdi-application-cog", color: "#8D6E63", bg: "rgba(141, 110, 99, 0.12)" };
-      }
-      return { icon: "mdi-file-outline", color: "#546E7A", bg: "rgba(84, 110, 123, 0.1)" };
+    formatDateTime,
+    formatSize,
+    fileMeta,
+    fileIconStyle,
+    middleEllipsis,
+
+    toast (message, color = 'success') {
+      this.message = message
+      this.color = color
+      this.snackbar = true
     },
-    iconStyle(name) {
-      const meta = this.fileMeta(name);
-      return { background: meta.bg, color: meta.color };
+
+    async copy () {
+      const ok = await copyText(this.successShareInfo)
+      this.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择内容复制', ok ? 'success' : 'error')
     },
-    copy() {
-      navigator.clipboard.writeText(this.successShareInfo);
-      this.message = "已复制到剪贴板";
-      this.snackbar = true;
-    },
-    checkLogin() {
-      this.httpGet("/login/check", (json) => {
-        if (json.status == 200) {
-          this.showShareBtn = true;
-        } else {
-          this.showShareBtn = false;
-        }
-      });
-    },
-    showShareInfo(item) {
-      this.shareItem = item;
-      this.showShareDialog = true;
-    },
-    sendSaveShare() {
-      this.shareItem.size = 0;
-      this.shareItem.createTime = 0;
-      this.httpPost(`/public/file`, this.shareItem, (json) => {
-        if (json.data != null) {
-          this.successShareInfo = `链接：${location.origin}/#/share/file/${json.data.url}`;
-          if (this.shareItem.haveUserSeeKey) {
-            this.successShareInfo += `\n密码：${this.shareItem.userSeeKey}`;
-          }
-          this.showseccussShareDialog = true;
-          this.showShareDialog = false;
-        } else {
-          this.message = json.message;
-          this.snackbar = true;
-        }
-      });
-    },
-    showShareStatus(item) {
-      this.showShareStatusItem = item;
-      this.successShareInfo = `链接：${location.origin}/#/share/file/${this.showShareStatusItem.url}`;
-      if (this.showShareStatusItem.haveUserSeeKey) {
-        this.successShareInfo += `\n密码：${this.showShareStatusItem.userSeeKey}`;
-      }
-      this.showShareStatusDilog = true;
-    },
-    cancelShare() {
-      this.showShareStatusItem.createTime = 0;
-      this.showShareStatusItem.size = 0;
-      this.httpPost("/public/file/cancel", this.showShareStatusItem, (json) => {
-        if (json.data) {
-          this.message = "取消成功";
-          this.snackbar = true;
-          this.showShareStatusItem.publicUser = false;
-          this.showShareStatusDilog = false;
-        } else {
-          this.message = "取消失败";
-          this.snackbar = true;
-          this.showShareStatusDilog = false;
-        }
-      });
-    },
-    showDeleteDialog(value) {
-      this.deleteItemDate = value;
-      this.showDelete = true;
-    },
-    deleteFile() {
-      this.deleteItemDate.size = 0;
-      this.deleteItemDate.createTime = 0;
-      fetch(`/api/file/delete`, {
-        headers: {
-          "Content-Type": "application/json; charset=UTF-8",
-          "X-XSRF-TOKEN": this.$cookies.get("XSRF-TOKEN"),
-        },
-        method: "DELETE",
-        credentials: "include",
-        body: JSON.stringify(this.deleteItemDate),
+
+    checkLogin () {
+      this.httpGet('/login/check', (json) => {
+        this.showShareBtn = json.status === 200
       })
-        .then((response) => response.json())
-        .then((json) => {
-          if (json.status === 200) {
-            this.message = "删除成功！";
-          } else {
-            this.message = "删除失败！" + json.message;
-          }
-          this.showDelete = false;
-          this.snackbar = true;
-          this.$emit("refresh", true);
-        })
-        .catch(() => {
-          return null;
-        });
     },
-    showFileName(name) {
-      if (name.length >= 40) {
-        return name.substr(0, 15) + "..." + name.substr(name.length - 10, 10);
-      }
-      return name;
+
+    // ===== 删除 =====
+    openDeleteDialog (item) {
+      this.deleteTarget = { ...item }
+      this.showDelete = true
     },
-    formateTimeToChinese(date) {
-      if (date === "" || date == null) {
-        return "";
-      }
-      const da = new Date(date);
-      return (
-        da.getFullYear() +
-        "年" +
-        (da.getMonth() + 1) +
-        "月" +
-        da.getDate() +
-        "日 " +
-        da.getHours() +
-        "时" +
-        da.getMinutes() +
-        "分"
-      );
+
+    deleteFile () {
+      this.deleting = true
+      this.httpDelete('/file/delete', { ...this.deleteTarget, size: 0, createTime: 0 }, (json) => {
+        this.deleting = false
+        this.showDelete = false
+
+        if (json.status === 200) {
+          this.toast('删除成功')
+          this.$emit('refresh')
+        } else {
+          this.toast(json.message || '删除失败', 'error')
+        }
+      })
     },
-    showSize(size) {
-      if (size == null || isNaN(size)) {
-        return "";
+
+    // ===== 分享 =====
+    openShareDialog (item) {
+      this.shareItem = {
+        ...item,
+        haveUserSeeKey: Boolean(item.haveUserSeeKey),
+        userSeeKey: item.userSeeKey || ''
       }
-      if (size < 1024) {
-        return size + " B";
-      }
-      const kb = size / 1024;
-      if (kb < 1024) {
-        return kb.toFixed(2) + " KB";
-      }
-      const mb = kb / 1024;
-      if (mb < 1024) {
-        return mb.toFixed(2) + " MB";
-      }
-      return (mb / 1024).toFixed(2) + " GB";
+      this.showShareDialog = true
     },
-  },
-};
+
+    buildShareInfo (url, password) {
+      let info = `链接：${location.origin}/#/share/file/${url}`
+      if (password) {
+        info += `\n密码：${password}`
+      }
+      return info
+    },
+
+    submitShare () {
+      if (this.shareItem.haveUserSeeKey && !this.shareItem.userSeeKey) {
+        this.toast('请填写访问密码，或关闭密码保护', 'warning')
+        return
+      }
+
+      this.sharing = true
+      this.httpPost('/public/file', {
+        ...this.shareItem,
+        size: 0,
+        createTime: 0
+      }, (json) => {
+        this.sharing = false
+
+        if (json.data) {
+          this.successShareInfo = this.buildShareInfo(
+            json.data.url,
+            this.shareItem.haveUserSeeKey ? this.shareItem.userSeeKey : ''
+          )
+          this.showShareDialog = false
+          this.showSuccessDialog = true
+          this.$emit('refresh')
+        } else {
+          this.toast(json.message || '分享失败', 'error')
+        }
+      })
+    },
+
+    showShareStatus (item) {
+      this.statusItem = item
+      this.successShareInfo = this.buildShareInfo(
+        item.url,
+        item.haveUserSeeKey ? item.userSeeKey : ''
+      )
+      this.showStatusDialog = true
+    },
+
+    cancelShare () {
+      this.cancelling = true
+      this.httpPost('/public/file/cancel', {
+        ...this.statusItem,
+        size: 0,
+        createTime: 0
+      }, (json) => {
+        this.cancelling = false
+        this.showStatusDialog = false
+
+        if (json.data) {
+          this.toast('已取消分享')
+          this.$emit('refresh')
+        } else {
+          this.toast('取消失败，请稍后重试', 'error')
+        }
+      })
+    }
+  }
+}
 </script>
 
 <style scoped>
-/* ===== 通用弹框 ===== */
-.dlg {
-  border-radius: 16px;
-  padding-top: 8px;
-}
-
-.dlg__head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding-top: 20px;
-  text-align: center;
-}
-
-.dlg__icon {
-  width: 56px;
-  height: 56px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  margin-bottom: 6px;
-}
-
-.dlg__icon--error {
-  background: rgba(var(--v-theme-error), 0.1);
-  color: rgb(var(--v-theme-error));
-}
-
-.dlg__icon--primary {
-  background: rgba(var(--v-theme-primary), 0.1);
-  color: rgb(var(--v-theme-primary));
-}
-
-.dlg__icon--success {
-  background: rgba(var(--v-theme-success), 0.12);
-  color: rgb(var(--v-theme-success));
-}
-
-.dlg__icon--purple {
-  background: rgba(103, 58, 183, 0.1);
-  color: #673ab7;
-}
-
-.dlg__title {
-  font-size: 17px;
-  font-weight: 600;
-  color: rgba(0, 0, 0, 0.8);
-}
-
-.dlg__subtitle {
-  font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
-.dlg__target {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px solid rgba(0, 0, 0, 0.06);
-}
-
-.dlg__target-icon {
-  flex-shrink: 0;
-  width: 34px;
-  height: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-}
-
-.dlg__target-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: rgba(0, 0, 0, 0.75);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dlg__link {
-  padding: 14px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.04);
-  border: 1px dashed rgba(0, 0, 0, 0.14);
-  font-size: 13px;
-  line-height: 1.8;
-  color: rgba(0, 0, 0, 0.65);
-  white-space: pre-line;
-  word-break: break-all;
-}
-
-/* ===== 文件卡片 ===== */
 .file-card {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 12px;
   margin-bottom: 10px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .file-card:hover {
-  border-color: rgba(25, 118, 210, 0.35);
-  box-shadow: 0 4px 16px rgba(25, 118, 210, 0.1);
-  transform: translateY(-1px);
+  border-color: rgba(var(--v-theme-primary), 0.35);
+  box-shadow: var(--app-hover-shadow);
 }
 
-.file-item {
+.file-row {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 16px;
+  padding: 12px 16px;
 }
 
-.file-icon {
+.file-row__icon {
   flex-shrink: 0;
-  width: 48px;
-  height: 48px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.file-info {
+.file-row__main {
   flex: 1;
   min-width: 0;
 }
 
-.file-name {
+.file-row__name {
   font-size: 15px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.87);
+  color: rgba(var(--v-theme-on-surface), 0.87);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.file-meta {
+.file-row__meta {
   display: flex;
   align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
-  margin-top: 5px;
+  gap: 10px;
+  margin-top: 6px;
 }
 
-.meta-item {
+.file-row__meta-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: 12.5px;
-  color: rgba(0, 0, 0, 0.45);
+  color: rgba(var(--v-theme-on-surface), 0.55);
   white-space: nowrap;
 }
 
-.meta-item--shared {
-  color: #673ab7;
-  background: rgba(103, 58, 183, 0.08);
-  padding: 2px 10px;
-  border-radius: 999px;
-  font-weight: 500;
+.file-row__chip {
   cursor: pointer;
-  transition: background-color 0.2s ease;
 }
 
-.meta-item--shared:hover {
-  background: rgba(103, 58, 183, 0.16);
-}
-
-.file-actions {
+.file-row__actions {
   display: flex;
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
 }
 
-/* ===== 空状态 ===== */
-.empty-state {
+.target-box {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 64px 16px;
-  text-align: center;
-  border: 1.5px dashed rgba(0, 0, 0, 0.12);
-  border-radius: 16px;
-  background: rgba(0, 0, 0, 0.02);
+  gap: 10px;
+  padding: 10px 12px;
 }
 
-.empty-state__icon {
-  opacity: 0.35;
+.target-box__text {
+  font-size: 13.5px;
+  color: rgba(var(--v-theme-on-surface), 0.75);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.empty-state__title {
-  margin-top: 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: rgba(0, 0, 0, 0.7);
-}
-
-.empty-state__subtitle {
+.share-link {
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed rgba(var(--v-theme-primary), 0.35);
+  background: rgba(var(--v-theme-primary), 0.04);
   font-size: 13px;
-  color: rgba(0, 0, 0, 0.45);
-  max-width: 460px;
+  line-height: 1.9;
+  color: rgba(var(--v-theme-on-surface), 0.75);
+  white-space: pre-line;
+  word-break: break-all;
 }
 
-/* ===== 移动端适配 ===== */
 @media (max-width: 600px) {
-  .file-item {
-    gap: 10px;
-    padding: 12px;
+  .file-row {
     flex-wrap: wrap;
+    padding: 12px;
+    gap: 10px;
   }
 
-  .file-icon {
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-  }
-
-  .file-meta {
-    gap: 8px;
-  }
-
-  .file-actions {
-    /* 独占一行，避免挤压文件名/元信息；按钮靠右排列 */
-    flex: 1 1 100%;
+  .file-row__actions {
+    width: 100%;
     justify-content: flex-end;
-    border-top: 1px solid rgba(0, 0, 0, 0.06);
+    border-top: 1px solid rgba(var(--v-border-color), 0.6);
     padding-top: 8px;
   }
 }
