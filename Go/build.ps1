@@ -25,9 +25,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Version info, keep in sync with Spring pom.xml <version>3.8</version>
+# Version info, keep in sync with Spring pom.xml <version>4.0</version>
 # Injected into Go binary via -ldflags -X main.AppVersion
-$AppVersion = "3.8.1"
+$AppVersion = "4.0.0"
 
 # Script directory (Go project root)
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path

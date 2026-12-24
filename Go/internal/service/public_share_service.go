@@ -3,6 +3,7 @@ package service
 import (
 	"crypto/subtle"
 	"errors"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -29,12 +30,26 @@ type PublicShareService struct {
 
 // PublicShare 创建公开分享，对齐 publicShare
 func (s *PublicShareService) PublicShare(sh *model.Share, user *model.User) (*model.Share, error) {
+	if sh.ID == nil {
+		return nil, fmt.Errorf("分享不存在或已被删除")
+	}
 	shareById, err := s.ShareService.GetShareById(*sh.ID)
 	if err != nil {
 		return nil, err
 	}
 	if shareById == nil {
 		return nil, nil
+	}
+	shareID := idOf(shareById.ID)
+	if ok, err := canViewShare(s.DB, shareID, user); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, fmt.Errorf("无权访问该内容")
+	}
+	if private, err := shareHasPrivateTags(s.DB, shareID); err != nil {
+		return nil, err
+	} else if private {
+		return nil, fmt.Errorf("包含私有标签的内容不能公开分享")
 	}
 	shareById.CreatePublicShareUserId = &user.ID
 	shareById.PublicUser = utils.BoolPtr(true)
@@ -54,9 +69,23 @@ func (s *PublicShareService) PublicShare(sh *model.Share, user *model.User) (*mo
 
 // PublicFile 创建公开文件分享，对齐 publicFile
 func (s *PublicShareService) PublicFile(fm *model.FileMessage, user *model.User) (*model.FileMessage, error) {
+	if fm.ID == nil {
+		return nil, fmt.Errorf("文件不存在或已被删除")
+	}
 	var file model.FileMessage
 	if err := s.DB.First(&file, *fm.ID).Error; err != nil {
 		return nil, err
+	}
+	fileID := idOf(file.ID)
+	if ok, err := canViewFile(s.DB, fileID, user); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, fmt.Errorf("无权访问该内容")
+	}
+	if private, err := fileHasPrivateTags(s.DB, fileID); err != nil {
+		return nil, err
+	} else if private {
+		return nil, fmt.Errorf("包含私有标签的内容不能公开分享")
 	}
 	file.PublicUser = utils.BoolPtr(true)
 	file.CreatePublicShareUserId = &user.ID
@@ -65,6 +94,8 @@ func (s *PublicShareService) PublicFile(fm *model.FileMessage, user *model.User)
 		file.HaveUserSeeKey = true
 	} else {
 		file.HaveUserSeeKey = false
+		// 关闭密码保护时同步清空旧密码，避免残留凭证
+		file.UserSeeKey = ""
 	}
 	file.Url = utils.NewUUID()
 	if err := s.DB.Save(&file).Error; err != nil {
@@ -82,6 +113,9 @@ func (s *PublicShareService) GetPublicShare(url, password, ip, ua string) (*mode
 	}
 	if sh == nil || sh.PublicUser == nil || !*sh.PublicUser {
 		return nil, nil
+	}
+	if private, err := shareHasPrivateTags(s.DB, idOf(sh.ID)); err != nil || private {
+		return nil, err
 	}
 	if sh.HaveUserSeeKey {
 		if seeKeyMatches(sh.UserSeeKey, password) {
@@ -111,6 +145,9 @@ func (s *PublicShareService) GetPublicFile(url, password, ip, ua string) (*model
 	if file.PublicUser == nil || !*file.PublicUser {
 		return nil, nil
 	}
+	if private, err := fileHasPrivateTags(s.DB, idOf(file.ID)); err != nil || private {
+		return nil, err
+	}
 	if file.HaveUserSeeKey {
 		if seeKeyMatches(file.UserSeeKey, password) {
 			s.ViewCount.AddViewCountLog(model.ViewLogTypeFile, idOf(file.ID), ip, ua)
@@ -135,6 +172,9 @@ func (s *PublicShareService) CheckShare(url string) (*model.Share, error) {
 	if sh == nil || sh.PublicUser == nil || !*sh.PublicUser {
 		return nil, nil
 	}
+	if private, err := shareHasPrivateTags(s.DB, idOf(sh.ID)); err != nil || private {
+		return nil, err
+	}
 	return sh, nil
 }
 
@@ -151,16 +191,27 @@ func (s *PublicShareService) CheckFile(url string) (*model.FileMessage, error) {
 	if file.PublicUser == nil || !*file.PublicUser {
 		return nil, nil
 	}
+	if private, err := fileHasPrivateTags(s.DB, idOf(file.ID)); err != nil || private {
+		return nil, err
+	}
 	return &file, nil
 }
 
 // CancelPublicShare 取消公开分享，对齐 cancelpublicShare
 func (s *PublicShareService) CancelPublicShare(sh *model.Share, user *model.User) (bool, error) {
+	if sh.ID == nil {
+		return false, nil
+	}
 	shareById, err := s.ShareService.GetShareById(*sh.ID)
 	if err != nil {
 		return false, err
 	}
 	if shareById == nil {
+		return false, nil
+	}
+	if ok, err := canViewShare(s.DB, idOf(shareById.ID), user); err != nil {
+		return false, err
+	} else if !ok {
 		return false, nil
 	}
 	shareById.PublicUser = utils.BoolPtr(false)
@@ -176,9 +227,17 @@ func (s *PublicShareService) CancelPublicShare(sh *model.Share, user *model.User
 
 // CancelPublicFile 取消公开文件，对齐 cancelpublicFile
 func (s *PublicShareService) CancelPublicFile(fm *model.FileMessage, user *model.User) (bool, error) {
+	if fm.ID == nil {
+		return false, nil
+	}
 	var file model.FileMessage
 	if err := s.DB.First(&file, *fm.ID).Error; err != nil {
 		return false, err
+	}
+	if ok, err := canViewFile(s.DB, idOf(file.ID), user); err != nil {
+		return false, err
+	} else if !ok {
+		return false, nil
 	}
 	file.PublicUser = utils.BoolPtr(false)
 	file.Url = ""

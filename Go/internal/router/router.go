@@ -31,12 +31,15 @@ type Deps struct {
 	IsProxy       bool
 	OpenIpAddr    bool
 
-	UserService    *service.UserService
-	ShareService   *service.ShareService
-	FileService    *service.FileService
-	PublicShareSvc *service.PublicShareService
-	ViewCountSvc   *service.ViewCountService
-	MoveService    *service.MoveService
+	UserService     *service.UserService
+	ShareService    *service.ShareService
+	FileService     *service.FileService
+	PublicShareSvc  *service.PublicShareService
+	ViewCountSvc    *service.ViewCountService
+	MoveService     *service.MoveService
+	FolderService   *service.FolderService
+	FileTagService  *service.FileTagService
+	ShareTagService *service.ShareTagService
 }
 
 // New 构建 gin 引擎，注册全部路由与中间件，对齐 Spring WebConfig 拦截器与各 Controller
@@ -49,6 +52,8 @@ func New(d *Deps) *gin.Engine {
 	store := memstore.NewStore([]byte(utils.NewUUID()))
 	store.Options(sessions.Options{Path: "/", HttpOnly: true, MaxAge: 0, SameSite: http.SameSiteLaxMode})
 	r.Use(sessions.Sessions(d.Config.Session.CookieName, store))
+	// 全局刷新登录态：会话用户每次从数据库校验（账号删除、角色变更立即生效）
+	r.Use(middleware.AuthContext(d.UserService.DB))
 	r.Use(middleware.Csrf())
 
 	// 构造控制器
@@ -64,9 +69,13 @@ func New(d *Deps) *gin.Engine {
 	if d.IpSearcher != nil {
 		loginCtrl.SearchIp = d.IpSearcher.Search
 	}
+	userCtrl := &controller.UserController{Service: d.UserService}
 	shareCtrl := &controller.ShareController{ShareService: d.ShareService}
 	fileCtrl := &controller.FileController{FileService: d.FileService, IpCache: d.IpCache, IsProxy: d.IsProxy}
 	tagCtrl := &controller.TagController{Cache: d.TagCache}
+	folderCtrl := &controller.FolderController{Service: d.FolderService}
+	fileTagCtrl := &controller.FileTagController{Service: d.FileTagService}
+	shareTagCtrl := &controller.ShareTagController{Service: d.ShareTagService}
 	viewCtrl := &controller.ViewCountController{Service: d.ViewCountSvc}
 	moveCtrl := &controller.MoveController{DB: nil, MoveService: d.MoveService}
 	pubShareCtrl := &controller.PublicShareController{Service: d.PublicShareSvc, IsProxy: d.IsProxy}
@@ -85,6 +94,13 @@ func New(d *Deps) *gin.Engine {
 		pub.GET("/ip", loginCtrl.GetIp)
 		pub.GET("/login/check", loginCtrl.LoginCheck)
 		pub.POST("/login", loginCtrl.Login)
+		pub.POST("/logout", loginCtrl.Logout)
+		// 用户注册（公开），接口限流防止批量注册
+		pub.GET("/register/config", userCtrl.RegisterConfig)
+		registerGroup := pub.Group("/register", middleware.RateLimit(d.PublicLimiter, d.IsProxy))
+		{
+			registerGroup.POST("", userCtrl.Register)
+		}
 		pub.GET("/upload/disk", fileCtrl.DiskMessage)
 		// 文件下载 /api/upload/file/:date/*filename，对齐 {date}/{filename:.+}
 		pub.GET("/upload/file/:date/*filename", fileCtrl.Get)
@@ -112,21 +128,68 @@ func New(d *Deps) *gin.Engine {
 		sec.POST("/share/save", shareCtrl.Save)
 		sec.POST("/share/delete", shareCtrl.Delete)
 		sec.POST("/share/update", shareCtrl.Update)
+		// 文本分享标签（查询标签允许白名单访客用于筛选，管理操作必须登录）
+		sec.GET("/share/tags", shareTagCtrl.List)
+		shareTagWrite := sec.Group("", middleware.Login())
+		{
+			shareTagWrite.POST("/share/tags/create", shareTagCtrl.Create)
+			shareTagWrite.POST("/share/tags/update", shareTagCtrl.Update)
+			shareTagWrite.DELETE("/share/tags/delete", shareTagCtrl.Delete)
+			shareTagWrite.POST("/share/tags/apply", shareTagCtrl.Apply)
+		}
 
 		sec.POST("/upload/setting/filemax", fileCtrl.UploadFileMax)
 		sec.POST("/upload", fileCtrl.Upload)
 		sec.GET("/file/list", fileCtrl.LoadAll)
 		sec.DELETE("/file/delete", fileCtrl.Delete)
 		sec.POST("/file/rename", fileCtrl.Rename)
+		// 文件管理：批量操作
+		sec.POST("/file/batch/delete", fileCtrl.BatchDelete)
+		sec.POST("/file/batch/move", fileCtrl.BatchMove)
+		// 文件管理：文件夹
+		sec.GET("/folder/list", folderCtrl.List)
+		sec.GET("/folder/tree", folderCtrl.Tree)
+		sec.POST("/folder/create", folderCtrl.Create)
+		sec.POST("/folder/rename", folderCtrl.Rename)
+		sec.POST("/folder/move", folderCtrl.Move)
+		sec.DELETE("/folder/delete", folderCtrl.Delete)
+		// 文件管理：文件标签（查询标签允许白名单访客用于筛选，管理操作必须登录）
+		sec.GET("/file/tags", fileTagCtrl.List)
+		tagWrite := sec.Group("", middleware.Login())
+		{
+			tagWrite.POST("/file/tags/create", fileTagCtrl.Create)
+			tagWrite.POST("/file/tags/update", fileTagCtrl.Update)
+			tagWrite.DELETE("/file/tags/delete", fileTagCtrl.Delete)
+			tagWrite.POST("/file/tags/apply", fileTagCtrl.Apply)
+		}
 
 		sec.GET("/tag/list", tagCtrl.GetTagList)
 		sec.POST("/tag/save", tagCtrl.Save)
 
-		// ===== Login 拦截接口（必须登录）=====
-		// 对齐 Spring LoginInterceptor: /api/admin/**, /api/ai/invitation/**, /api/ai/invitation, /api/ai/save
-		admin := sec.Group("/admin", middleware.Login())
+		// ===== 登录用户自有接口（普通用户与管理员均可用）=====
+		userGroup := sec.Group("/user", middleware.Login())
 		{
-			admin.POST("/change/password", loginCtrl.ChangePassword)
+			userGroup.POST("/change/password", userCtrl.ChangePassword)
+		}
+
+		// ===== 已共享管理接口（必须登录）=====
+		sharedLogin := sec.Group("/shared", middleware.Login())
+		{
+			sharedLogin.GET("/share/list", shareCtrl.ListPublic)
+			sharedLogin.GET("/file/list", fileCtrl.ListPublic)
+		}
+
+		// ===== 管理员接口（必须登录且角色为管理员）=====
+		admin := sec.Group("/admin", middleware.Login(), middleware.Admin())
+		{
+			// 用户管理
+			admin.GET("/users", userCtrl.ListUsers)
+			admin.POST("/users/create", userCtrl.CreateUser)
+			admin.POST("/users/update", userCtrl.UpdateUser)
+			admin.POST("/users/delete", userCtrl.DeleteUser)
+			admin.GET("/registration", userCtrl.GetRegistration)
+			admin.POST("/registration", userCtrl.SetRegistration)
+			// 白名单管理
 			admin.POST("/whitelist/add", loginCtrl.AddWhitelist)
 			admin.POST("/whitelist/delete", loginCtrl.DeleteWhitelist)
 			admin.GET("/whitelist", loginCtrl.GetWhitelist)
@@ -138,22 +201,11 @@ func New(d *Deps) *gin.Engine {
 			admin.POST("/move/file/save", moveCtrl.SaveFile)
 			admin.GET("/move/all", moveCtrl.MoveAll)
 			admin.POST("/move/all/save", moveCtrl.SaveAll)
-		}
-
-		// ===== 已共享管理接口（必须登录）=====
-		sharedLogin := sec.Group("/shared", middleware.Login())
-		{
-			sharedLogin.GET("/share/list", shareCtrl.ListPublic)
-			sharedLogin.GET("/file/list", fileCtrl.ListPublic)
-		}
-
-		// AI 需登录的接口（/api/ai/save, /api/ai/invitation, /api/ai/invitation/**）
-		aiLogin := sec.Group("", middleware.Login())
-		{
-			aiLogin.POST("/ai/save", aiCtrl.SetAiConfig)
-			aiLogin.POST("/ai/invitation", aiCtrl.CreateAiInvitationCode)
-			aiLogin.GET("/ai/invitation/list", aiCtrl.ListAiInvitationCode)
-			aiLogin.POST("/ai/invitation/delete", aiCtrl.DeleteAiInvitationCode)
+			// AI 配置管理
+			admin.POST("/ai/save", aiCtrl.SetAiConfig)
+			admin.POST("/ai/invitation", aiCtrl.CreateAiInvitationCode)
+			admin.GET("/ai/invitation/list", aiCtrl.ListAiInvitationCode)
+			admin.POST("/ai/invitation/delete", aiCtrl.DeleteAiInvitationCode)
 		}
 	}
 

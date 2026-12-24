@@ -161,6 +161,26 @@ export function middleEllipsis (name, max = 40, head = 15, tail = 10) {
   return `${value.slice(0, head)}...${value.slice(-tail)}`
 }
 
+/** 十六进制颜色转 rgba，用于标签等半透明配色 */
+export function hexToRgba (hex, alpha) {
+  const value = String(hex || '#1976D2').replace('#', '')
+  const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value
+  const num = parseInt(full, 16)
+  if (Number.isNaN(num)) {
+    return `rgba(25, 118, 210, ${alpha})`
+  }
+  const r = (num >> 16) & 255
+  const g = (num >> 8) & 255
+  const b = num & 255
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+/** 标签 chip 的内联样式：浅色背景 + 同色文字 */
+export function tagChipStyle (tag, alpha = 0.12) {
+  const color = (tag && tag.color) || '#1976D2'
+  return { background: hexToRgba(color, alpha), color }
+}
+
 /** 文本摘要（用于删除/分享确认框），会去掉 Markdown 标记，只保留可读文字 */
 export function excerpt (text, length = 40) {  const value = String(text || '')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1') // 图片 → alt

@@ -24,11 +24,11 @@ import (
 	"share-go/internal/utils"
 )
 
-// 版本信息，对齐 Spring pom.xml: share 3.8 / 局域网文本共享服务
+// 版本信息，对齐 Spring pom.xml: share 4.0 / 局域网文本共享服务
 // 开发时 go run 使用此处默认值；build.ps1 跨平台编译时通过 -ldflags -X 注入覆盖
 var (
 	AppName    = "Share"
-	AppVersion = "3.8.1"
+	AppVersion = "4.0.0"
 	AppDesc    = "局域网文本共享服务"
 )
 
@@ -41,6 +41,8 @@ func main() {
 	// 0. 解析命令行参数
 	resetPwd := flag.Bool("reset-password", false,
 		"reset admin account to initial state (admin/123456) and exit, do not start server")
+	migrateOnly := flag.Bool("migrate", false,
+		"run database migration and exit, do not start server")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Share Go backend v%s\n\n", AppVersion)
 		fmt.Fprintf(os.Stderr, "Usage: %s [options]\n\n", os.Args[0])
@@ -56,6 +58,12 @@ func main() {
 	// 重置密码模式：仅重置管理员账号后退出，不启动服务
 	if *resetPwd {
 		runResetPassword()
+		return
+	}
+
+	// 仅迁移模式：执行数据库迁移后退出，不启动服务
+	if *migrateOnly {
+		runMigrateOnly()
 		return
 	}
 
@@ -133,6 +141,9 @@ func main() {
 		AesKey:       aesKey,
 	}
 	moveSvc := &service.MoveService{DB: db}
+	folderSvc := &service.FolderService{DB: db, Files: fileSvc}
+	fileTagSvc := &service.FileTagService{DB: db}
+	shareTagSvc := &service.ShareTagService{DB: db}
 
 	// 7. 启动初始化：管理员账号 + 磁盘信息，对齐 Spring WebConfig.dataLoader
 	initAdminUser(userSvc)
@@ -146,21 +157,24 @@ func main() {
 
 	// 10. 装配路由并启动服务
 	deps := &router.Deps{
-		Config:         cfg,
-		IpCache:        ipCache,
-		TagCache:       tagCache,
-		AiConfigCache:  aiConfigCache,
-		LoginCount:     loginCount,
-		PublicLimiter:  publicLimiter,
-		IpSearcher:     ipSearcher,
-		IsProxy:        cfg.Share.IsTheProxyConfigured,
-		OpenIpAddr:     cfg.Share.OpenIpAddress,
-		UserService:    userSvc,
-		ShareService:   shareSvc,
-		FileService:    fileSvc,
-		PublicShareSvc: publicShareSvc,
-		ViewCountSvc:   viewCountSvc,
-		MoveService:    moveSvc,
+		Config:          cfg,
+		IpCache:         ipCache,
+		TagCache:        tagCache,
+		AiConfigCache:   aiConfigCache,
+		LoginCount:      loginCount,
+		PublicLimiter:   publicLimiter,
+		IpSearcher:      ipSearcher,
+		IsProxy:         cfg.Share.IsTheProxyConfigured,
+		OpenIpAddr:      cfg.Share.OpenIpAddress,
+		UserService:     userSvc,
+		ShareService:    shareSvc,
+		FileService:     fileSvc,
+		PublicShareSvc:  publicShareSvc,
+		ViewCountSvc:    viewCountSvc,
+		MoveService:     moveSvc,
+		FolderService:   folderSvc,
+		FileTagService:  fileTagSvc,
+		ShareTagService: shareTagSvc,
 	}
 	r := router.New(deps)
 
@@ -184,6 +198,7 @@ func initAdminUser(userSvc *service.UserService) {
 			Username:   "admin",
 			Password:   "123456",
 			Nickname:   "admin",
+			Role:       model.UserRoleAdmin,
 			CreateTime: &now,
 		}
 		if err := userSvc.Save(u); err != nil {
@@ -299,6 +314,23 @@ func printVersion() {
 	log.Println("========================================")
 }
 
+// runMigrateOnly 仅执行数据库迁移后退出，不启动服务
+func runMigrateOnly() {
+	log.Println("迁移模式：执行数据库结构迁移后退出")
+	cfgPath := "config.yaml"
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		cfgPath = ""
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		log.Fatalf("加载配置失败: %v", err)
+	}
+	if _, err := repository.InitDB(cfg); err != nil {
+		log.Fatalf("数据库迁移失败: %v", err)
+	}
+	log.Println("数据库迁移完成")
+}
+
 // runResetPassword 重置管理员账号为初始状态（admin / 123456）后退出，不启动服务
 //   - id=1 的管理员存在：重置其用户名为 admin、密码为 123456
 //   - id=1 不存在：创建初始管理员 admin / 123456
@@ -328,6 +360,7 @@ func runResetPassword() {
 			Username:   "admin",
 			Password:   "123456",
 			Nickname:   "admin",
+			Role:       model.UserRoleAdmin,
 			CreateTime: &now,
 		}
 		userSvc := &service.UserService{DB: db}
@@ -338,9 +371,10 @@ func runResetPassword() {
 	} else if err != nil {
 		log.Fatalf("查询管理员账号失败: %v", err)
 	} else {
-		// 存在则重置用户名与密码为初始状态
+		// 存在则重置用户名与密码为初始状态，并确保管理员角色
 		admin.Username = "admin"
 		admin.Password = utils.Encode("123456")
+		admin.Role = model.UserRoleAdmin
 		if err := db.Save(&admin).Error; err != nil {
 			log.Fatalf("重置管理员密码失败: %v", err)
 		}

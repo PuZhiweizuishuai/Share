@@ -11,20 +11,22 @@ import (
 	"gorm.io/gorm/logger"
 
 	"share-go/internal/config"
-	"share-go/internal/model"
 )
 
-// InitDB 根据配置初始化 GORM DB 并执行 AutoMigrate
+// InitDB 根据配置初始化 GORM DB 并执行版本化迁移
 func InitDB(cfg *config.Config) (*gorm.DB, error) {
 	var db *gorm.DB
 	var err error
 	gormCfg := &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Warn),
 	}
-	switch cfg.Database.Driver {
-	case "mysql":
-		db, err = gorm.Open(mysql.Open(cfg.Database.MySQL.DSN), gormCfg)
-	default:
+
+	// 打开前判断 SQLite 文件是否已存在且非空（用于决定迁移前是否备份）
+	sqliteExisted := false
+	if cfg.Database.Driver != "mysql" {
+		if st, statErr := os.Stat(cfg.Database.SQLite.Path); statErr == nil && st.Size() > 0 {
+			sqliteExisted = true
+		}
 		// 确保 sqlite 数据目录存在
 		if dir := filepath.Dir(cfg.Database.SQLite.Path); dir != "" && dir != "." {
 			if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
@@ -34,6 +36,8 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		// WAL 模式 + busy_timeout 提升并发
 		dsn := cfg.Database.SQLite.Path + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
 		db, err = gorm.Open(sqlite.Open(dsn), gormCfg)
+	} else {
+		db, err = gorm.Open(mysql.Open(cfg.Database.MySQL.DSN), gormCfg)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("打开数据库失败: %w", err)
@@ -51,17 +55,8 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		sqlDB.SetMaxOpenConns(100)
 	}
 
-	if err := db.AutoMigrate(
-		&model.User{},
-		&model.Share{},
-		&model.FileMessage{},
-		&model.DiskMessage{},
-		&model.IpData{},
-		&model.Tag{},
-		&model.ConfigData{},
-		&model.ViewCountLog{},
-	); err != nil {
-		return nil, fmt.Errorf("数据库迁移失败: %w", err)
+	if err := Migrate(db, cfg.Database.Driver, cfg.Database.SQLite.Path, sqliteExisted); err != nil {
+		return nil, err
 	}
 	return db, nil
 }

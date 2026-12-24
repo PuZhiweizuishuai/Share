@@ -2,7 +2,7 @@
   <div class="page-shell">
     <PageHeader
       :title="displayKey ? `“${displayKey}” 的搜索结果` : '搜索'"
-      subtitle="支持按关键词搜索文本内容与文件名"
+      subtitle="支持按关键词搜索文本内容、标签名与文件名"
       icon="mdi-magnify"
       :chips="headerChips"
     ></PageHeader>

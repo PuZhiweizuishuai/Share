@@ -113,11 +113,19 @@
       <v-list nav class="py-2">
         <v-list-item
           to="/sysinfo"
-          :prepend-icon="logged ? 'mdi-shield-account-outline' : 'mdi-login-variant'"
-          :title="logged ? '系统管理' : '登录 / 系统管理'"
+          :prepend-icon="sysEntryIcon"
+          :title="sysEntryTitle"
           color="primary"
           rounded="lg"
           exact
+        ></v-list-item>
+        <v-list-item
+          v-if="logged"
+          prepend-icon="mdi-logout"
+          title="退出登录"
+          color="error"
+          rounded="lg"
+          @click="logout"
         ></v-list-item>
       </v-list>
     </template>
@@ -172,6 +180,33 @@
         ></Editor>
       </v-card-text>
 
+      <div v-if="logged" class="share-sheet__tags">
+        <div class="share-sheet__tags-label">
+          <v-icon icon="mdi-tag-multiple-outline" size="18"></v-icon>
+          <span>标签</span>
+        </div>
+        <div class="share-sheet__tags-list">
+          <span
+            v-for="tag in selectedShareTags"
+            :key="tag.id"
+            class="share-tag-chip"
+            :style="tagChipStyle(tag)"
+          >{{ tag.name }}</span>
+          <span v-if="!selectedShareTags.length" class="text-caption text-medium-emphasis">
+            可选，添加标签后方便之后筛选
+          </span>
+        </div>
+        <v-btn
+          size="small"
+          variant="tonal"
+          color="primary"
+          prepend-icon="mdi-tag-plus-outline"
+          @click="showShareTagDialog = true"
+        >
+          选择标签
+        </v-btn>
+      </div>
+
       <v-divider></v-divider>
       <v-card-actions class="px-4 py-3">
         <span class="text-caption text-medium-emphasis d-none d-sm-inline">
@@ -196,6 +231,19 @@
     @click="toTop"
   ></v-btn>
 
+  <!-- 新建分享时选择标签 -->
+  <TagAssignDialog
+    v-model="showShareTagDialog"
+    :tags="shareTags"
+    :initial-tag-ids="selectedTagIds"
+    mode="replace"
+    :allow-private="logged"
+    title="选择分享标签"
+    subtitle="可以同时选择多个标签，也支持在这里直接新建标签"
+    :create-tag="createShareTag"
+    @confirm="confirmShareTags"
+  ></TagAssignDialog>
+
   <v-snackbar v-model="snackbar" :color="color" :timeout="3000">
     {{ message }}
   </v-snackbar>
@@ -204,16 +252,18 @@
 <script>
 import Vditor from '@/components/vditor/vditor.vue'
 import Editor from '@/components/wangeditor/wang-editor.vue'
+import TagAssignDialog from '@/components/file-manager/tag-assign-dialog.vue'
+import { tagChipStyle } from '@/utils/format'
 
 export default {
   name: 'AppLayout',
-  components: { Vditor, Editor },
+  components: { Vditor, Editor, TagAssignDialog },
   data: () => ({
     fab: false,
     drawer: false,
     items: [
       { icon: 'mdi-text-box-multiple-outline', text: '分享列表', link: '/' },
-      { icon: 'mdi-folder-outline', text: '文件列表', link: '/file' },
+      { icon: 'mdi-folder-multiple-outline', text: '文件管理', link: '/file' },
       { icon: 'mdi-qrcode', text: '二维码分享', link: '/qrcode' },
       { icon: 'mdi-robot-outline', text: 'AI 助手', link: '/ai' },
       { icon: 'mdi-lock-outline', text: '加密解密', link: '/aes' },
@@ -230,14 +280,43 @@ export default {
     editType: 0,
     editorHeight: 420,
     logged: false,
-    year: new Date().getFullYear()
+    currentUser: {},
+    year: new Date().getFullYear(),
+    shareTags: [],
+    selectedTagIds: [],
+    showShareTagDialog: false
   }),
+
+  computed: {
+    isAdmin () {
+      return this.logged && this.currentUser.role === 'admin'
+    },
+    sysEntryTitle () {
+      if (!this.logged) {
+        return '登录 / 注册'
+      }
+      return this.isAdmin ? '系统管理' : '个人中心'
+    },
+    sysEntryIcon () {
+      if (!this.logged) {
+        return 'mdi-login-variant'
+      }
+      return this.isAdmin ? 'mdi-shield-account-outline' : 'mdi-account-circle-outline'
+    },
+    selectedShareTags () {
+      return this.selectedTagIds
+        .map((id) => this.shareTags.find((tag) => tag.id === id))
+        .filter(Boolean)
+    }
+  },
 
   watch: {
     $route () {
       if (this.$vuetify.display.mobile) {
         this.drawer = false
       }
+      // 切换页面时刷新登录态，保证登录 / 退出后侧边栏与权限立即更新
+      this.checkLogin()
     }
   },
 
@@ -255,6 +334,8 @@ export default {
   },
 
   methods: {
+    tagChipStyle,
+
     onScroll () {
       this.fab = window.scrollY > 280
     },
@@ -272,6 +353,15 @@ export default {
     checkLogin () {
       this.httpGet('/login/check', (json) => {
         this.logged = json.status === 200
+        this.currentUser = this.logged ? (json.data || {}) : {}
+      })
+    },
+
+    logout () {
+      this.httpPost('/logout', null, () => {
+        this.logged = false
+        this.currentUser = {}
+        this.toast('已退出登录')
       })
     },
 
@@ -284,23 +374,60 @@ export default {
     },
 
     openShare () {
-      // 面板通栏铺满，编辑器高度按面板高度减去工具栏与底部操作区，避免出现空档
+      // 面板通栏铺满，编辑器高度按面板高度减去工具栏、标签栏与底部操作区，避免出现空档
       const isMobile = window.innerWidth < 600
       const sheetHeight = isMobile
         ? Math.round(window.innerHeight * 0.94)
         : Math.min(720, Math.round(window.innerHeight * 0.92))
-      this.editorHeight = Math.max(260, sheetHeight - 152)
+      this.editorHeight = Math.max(220, sheetHeight - (this.logged ? 208 : 156))
+      this.selectedTagIds = []
+      if (this.logged) {
+        this.loadShareTags()
+      }
       this.showShare = true
+    },
+
+    loadShareTags () {
+      this.httpGet('/share/tags', (json) => {
+        if (json.status === 200 && Array.isArray(json.data)) {
+          this.shareTags = json.data
+          const validIds = new Set(json.data.map((tag) => tag.id))
+          this.selectedTagIds = this.selectedTagIds.filter((id) => validIds.has(id))
+        }
+      })
+    },
+
+    createShareTag (payload) {
+      return new Promise((resolve) => {
+        this.httpPost('/share/tags/create', payload, (json) => {
+          if (json.status === 200 && json.data) {
+            this.shareTags = [...this.shareTags, json.data]
+            resolve({ success: true, tag: json.data })
+          } else {
+            resolve({ success: false, message: json.message || '创建标签失败' })
+          }
+        })
+      })
+    },
+
+    confirmShareTags (tagIds) {
+      this.selectedTagIds = [...tagIds]
+      this.showShareTagDialog = false
     },
 
     getShareData (value) {
       this.shareData = value
     },
 
-    /** 刷新当前列表页（只有列表页才实现 getShareList） */
+    /** 刷新当前列表页（列表页实现 refreshAll 或 getShareList） */
     refreshChild () {
       const child = this.$refs.child
-      if (child && typeof child.getShareList === 'function') {
+      if (!child) {
+        return
+      }
+      if (typeof child.refreshAll === 'function') {
+        child.refreshAll()
+      } else if (typeof child.getShareList === 'function') {
         child.getShareList()
       }
     },
@@ -313,13 +440,18 @@ export default {
       }
 
       this.submitting = true
-      this.httpPost('/share/save', { data: this.shareData, editType: this.editType }, (json) => {
+      this.httpPost('/share/save', {
+        data: this.shareData,
+        editType: this.editType,
+        tagIds: [...this.selectedTagIds]
+      }, (json) => {
         this.submitting = false
 
         if (json.status === 200) {
           this.toast('分享成功')
           this.showShare = false
           this.shareData = ''
+          this.selectedTagIds = []
           if (this.editType === 0) {
             this.$refs.childvditor?.clean()
           } else {
@@ -454,6 +586,48 @@ export default {
   border-color: rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
+.share-sheet__tags {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  min-height: 48px;
+  background: rgba(var(--v-theme-surface-light), 0.4);
+}
+
+.share-sheet__tags-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  flex-shrink: 0;
+}
+
+.share-sheet__tags-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.share-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .back-to-top {
   position: fixed;
   right: 24px;
@@ -472,6 +646,10 @@ export default {
 
   .share-sheet__body {
     padding: 12px;
+  }
+
+  .share-sheet__tags {
+    padding: 8px 12px;
   }
 
   .back-to-top {

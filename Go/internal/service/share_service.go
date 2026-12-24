@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -10,74 +11,208 @@ import (
 	"share-go/internal/utils"
 )
 
-// ShareService 对齐 Spring ShareServiceImpl
+// ShareService 对齐 Spring ShareServiceImpl，并扩展文本分享标签与筛选能力
 type ShareService struct {
 	DB *gorm.DB
 }
 
-// FindShareList 分页查询分享列表，对齐 findShareList
-func (s *ShareService) FindShareList(page, size int, key string) (*model.PageResult, error) {
-	if page <= 0 {
-		page = 1
+// ShareQuery 文本分享列表查询条件（关键词、标签、未标签、公开状态筛选与排序）
+type ShareQuery struct {
+	Page       int
+	Size       int
+	Key        string
+	TagIDs     []int64
+	Untagged   bool
+	PublicOnly bool
+	Sort       string
+	Order      string
+	// Viewer 当前访问者，用于按私有标签过滤可见内容；nil 表示未登录访客
+	Viewer *model.User
+}
+
+func normalizeShareQuery(q *ShareQuery) {
+	if q.Page <= 0 {
+		q.Page = 1
 	}
-	if size <= 0 {
-		size = 20
+	if q.Size <= 0 {
+		q.Size = 20
 	}
-	if size > 100 {
-		size = 100
+	if q.Size > 100 {
+		q.Size = 100
 	}
-	q := s.DB.Model(&model.Share{})
-	if key != "" {
-		q = q.Where("data LIKE ?", "%"+key+"%")
+	if len(q.TagIDs) > 0 {
+		seen := make(map[int64]bool, len(q.TagIDs))
+		dedup := make([]int64, 0, len(q.TagIDs))
+		for _, id := range q.TagIDs {
+			if id > 0 && !seen[id] {
+				seen[id] = true
+				dedup = append(dedup, id)
+			}
+		}
+		q.TagIDs = dedup
 	}
+}
+
+func orderShareClause(sortField, order string) string {
+	dir := "DESC"
+	if strings.EqualFold(order, "asc") {
+		dir = "ASC"
+	}
+	switch sortField {
+	case "createTime", "time":
+		return "create_time " + dir + ", id DESC"
+	default:
+		return "create_time DESC, id DESC"
+	}
+}
+
+// applyShareFilters 为文本分享列表构造统一的 WHERE 条件
+func applyShareFilters(q *gorm.DB, sq *ShareQuery) *gorm.DB {
+	q = applyShareVisibility(q, "share_table", sq.Viewer)
+	if sq.PublicOnly {
+		q = q.Where("share_table.public_user = ?", true)
+	}
+	if key := strings.TrimSpace(sq.Key); key != "" {
+		pattern := likePattern(key)
+		tagCond, tagArgs := tagVisibilitySQL("t", sq.Viewer)
+		args := []interface{}{pattern, pattern}
+		args = append(args, tagArgs...)
+		q = q.Where(`(
+			COALESCE(share_table.data, '') LIKE ? ESCAPE '/'
+			OR share_table.id IN (
+				SELECT r.share_id FROM share_tag_rel_table r
+				JOIN share_tag_table t ON t.id = r.tag_id
+				WHERE t.name LIKE ? ESCAPE '/' AND `+tagCond+`
+			)
+		)`, args...)
+	}
+	if len(sq.TagIDs) > 0 {
+		tagCond, tagArgs := tagVisibilitySQL("t", sq.Viewer)
+		args := []interface{}{sq.TagIDs}
+		args = append(args, tagArgs...)
+		args = append(args, len(sq.TagIDs))
+		q = q.Where(`share_table.id IN (
+			SELECT r.share_id FROM share_tag_rel_table r
+			JOIN share_tag_table t ON t.id = r.tag_id
+			WHERE r.tag_id IN ? AND `+tagCond+`
+			GROUP BY r.share_id
+			HAVING COUNT(DISTINCT r.tag_id) = ?
+		)`, args...)
+	}
+	if sq.Untagged {
+		q = q.Where("NOT EXISTS (SELECT 1 FROM share_tag_rel_table r WHERE r.share_id = share_table.id)")
+	}
+	return q
+}
+
+// ListShares 分页查询文本分享（支持关键词、标签、未标签、公开状态筛选与排序），并附带标签列表
+func (s *ShareService) ListShares(sq *ShareQuery) (*model.PageResult, error) {
+	if sq == nil {
+		sq = &ShareQuery{}
+	}
+	normalizeShareQuery(sq)
+
+	q := applyShareFilters(s.DB.Model(&model.Share{}), sq)
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, err
 	}
-	var content []model.Share
-	if err := q.Order("create_time DESC").Offset((page - 1) * size).Limit(size).Find(&content).Error; err != nil {
+	shares := make([]model.Share, 0)
+	if err := q.Order(orderShareClause(sq.Sort, sq.Order)).
+		Offset((sq.Page - 1) * sq.Size).Limit(sq.Size).Find(&shares).Error; err != nil {
+		return nil, err
+	}
+	items, err := s.attachShareTags(shares, sq.Viewer)
+	if err != nil {
 		return nil, err
 	}
 	return &model.PageResult{
-		Content: content,
+		Content: items,
 		Page: model.PageMeta{
-			Size:          size,
-			Number:        page - 1,
+			Size:          sq.Size,
+			Number:        sq.Page - 1,
 			TotalElements: total,
-			TotalPages:    totalPages(total, size),
+			TotalPages:    totalPages(total, sq.Size),
 		},
 	}, nil
 }
 
+// attachShareTags 批量填充文本分享关联的可见标签（避免 N+1 查询）
+func (s *ShareService) attachShareTags(shares []model.Share, viewer *model.User) ([]model.ShareItem, error) {
+	items := make([]model.ShareItem, len(shares))
+	if len(shares) == 0 {
+		return items, nil
+	}
+	shareIDs := make([]int64, 0, len(shares))
+	for i := range shares {
+		items[i] = model.ShareItem{Share: shares[i], Tags: []model.ShareTag{}}
+		if shares[i].ID != nil {
+			shareIDs = append(shareIDs, *shares[i].ID)
+		}
+	}
+	if len(shareIDs) == 0 {
+		return items, nil
+	}
+
+	type relRow struct {
+		ShareID int64
+		TagID   int64
+	}
+	relByShare := make(map[int64][]int64, len(shareIDs))
+	tagSeen := make(map[int64]bool)
+	allTagIDs := make([]int64, 0)
+	for _, chunk := range chunkInt64(shareIDs, 400) {
+		var rels []relRow
+		if err := s.DB.Table("share_tag_rel_table").
+			Select("share_id, tag_id").
+			Where("share_id IN ?", chunk).
+			Order("tag_id ASC").
+			Scan(&rels).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rels {
+			relByShare[r.ShareID] = append(relByShare[r.ShareID], r.TagID)
+			if !tagSeen[r.TagID] {
+				tagSeen[r.TagID] = true
+				allTagIDs = append(allTagIDs, r.TagID)
+			}
+		}
+	}
+	if len(allTagIDs) == 0 {
+		return items, nil
+	}
+
+	var tags []model.ShareTag
+	tq := s.DB.Model(&model.ShareTag{}).Where("id IN ?", allTagIDs)
+	tq = applyTagVisibility(tq, "share_tag_table", viewer)
+	if err := tq.Find(&tags).Error; err != nil {
+		return nil, err
+	}
+	tagMap := make(map[int64]model.ShareTag, len(tags))
+	for _, t := range tags {
+		tagMap[t.ID] = t
+	}
+	for i := range items {
+		if items[i].ID == nil {
+			continue
+		}
+		for _, tid := range relByShare[*items[i].ID] {
+			if t, ok := tagMap[tid]; ok {
+				items[i].Tags = append(items[i].Tags, t)
+			}
+		}
+	}
+	return items, nil
+}
+
+// FindShareList 分页查询分享列表，对齐 findShareList
+func (s *ShareService) FindShareList(page, size int, key string) (*model.PageResult, error) {
+	return s.ListShares(&ShareQuery{Page: page, Size: size, Key: key})
+}
+
 // FindPublicShareList 分页查询已公开共享的文本列表（public_user = true），用于已共享管理
-func (s *ShareService) FindPublicShareList(page, size int) (*model.PageResult, error) {
-	if page <= 0 {
-		page = 1
-	}
-	if size <= 0 {
-		size = 20
-	}
-	if size > 100 {
-		size = 100
-	}
-	q := s.DB.Model(&model.Share{}).Where("public_user = ?", true)
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, err
-	}
-	var content []model.Share
-	if err := q.Order("create_time DESC").Offset((page - 1) * size).Limit(size).Find(&content).Error; err != nil {
-		return nil, err
-	}
-	return &model.PageResult{
-		Content: content,
-		Page: model.PageMeta{
-			Size:          size,
-			Number:        page - 1,
-			TotalElements: total,
-			TotalPages:    totalPages(total, size),
-		},
-	}, nil
+func (s *ShareService) FindPublicShareList(page, size int, viewer *model.User) (*model.PageResult, error) {
+	return s.ListShares(&ShareQuery{Page: page, Size: size, PublicOnly: true, Viewer: viewer})
 }
 
 // GetShareById 按 id 查询
@@ -106,8 +241,9 @@ func (s *ShareService) GetShareByUrl(url string) (*model.Share, error) {
 	return &sh, nil
 }
 
-// Save 新建分享，对齐 ShareServiceImpl.save（id 必须为空，editType 必须 0 或 1）
-func (s *ShareService) Save(sh *model.Share) error {
+// Save 新建分享并绑定标签，对齐 ShareServiceImpl.save（id 必须为空，editType 必须 0 或 1）
+// tagIDs 只能使用当前访问者可见的标签（私有标签仅所有者可用）。
+func (s *ShareService) Save(sh *model.Share, tagIDs []int64, viewer *model.User) error {
 	if sh.ID != nil {
 		return fmt.Errorf("保存失败！")
 	}
@@ -118,17 +254,58 @@ func (s *ShareService) Save(sh *model.Share) error {
 	if et != 0 && et != 1 {
 		return fmt.Errorf("编辑器格式设置错误！")
 	}
+	tagIDs = dedupPositiveIDs(tagIDs)
+	if len(tagIDs) > 0 && viewer == nil {
+		return fmt.Errorf("请先登录后再使用标签")
+	}
+	if len(tagIDs) > 0 {
+		var cnt int64
+		q := s.DB.Model(&model.ShareTag{}).Where("id IN ?", tagIDs)
+		q = applyTagVisibility(q, "share_tag_table", viewer)
+		if err := q.Count(&cnt).Error; err != nil {
+			return err
+		}
+		if int(cnt) != len(tagIDs) {
+			return fmt.Errorf("部分标签不存在或无权使用")
+		}
+	}
 	now := utils.NowMillis()
 	sh.CreateTime = &now
-	return s.DB.Create(sh).Error
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(sh).Error; err != nil {
+			return err
+		}
+		if len(tagIDs) == 0 {
+			return nil
+		}
+		if sh.ID == nil || *sh.ID <= 0 {
+			return fmt.Errorf("保存失败！")
+		}
+		return insertShareTagRels(tx, []int64{*sh.ID}, tagIDs, now)
+	})
 }
 
-// Delete 删除分享，对齐 ShareServiceImpl.delete
-func (s *ShareService) Delete(sh *model.Share) int {
+// Delete 删除分享及其标签关联，对齐 ShareServiceImpl.delete；
+// 带有他人私有标签且对当前用户不可见的分享拒绝删除。
+func (s *ShareService) Delete(sh *model.Share, viewer *model.User) int {
 	if sh.ID == nil || *sh.ID < 0 {
 		return model.StatusErrorShareId
 	}
-	s.DB.Delete(&model.Share{}, *sh.ID)
+	var existing model.Share
+	if err := s.DB.First(&existing, *sh.ID).Error; err == nil {
+		if ok, err := canViewShare(s.DB, *sh.ID, viewer); err != nil || !ok {
+			return model.StatusForbidden
+		}
+	}
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("share_id = ?", *sh.ID).Delete(&model.ShareTagRel{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.Share{}, *sh.ID).Error
+	})
+	if err != nil {
+		return 500
+	}
 	return model.StatusSuccess
 }
 

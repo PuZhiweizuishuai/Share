@@ -84,6 +84,26 @@ a {
   padding-top: 24px !important;
 }
 
+/* ===== 文件管理页的描边控件 =====
+   Vuetify 描边输入框默认是 38% 黑色、悬停加深到 87%，看起来像黑色边框。
+   统一改为浅灰细边框：悬停略深，聚焦为主题色并带一圈柔和光环。
+   弹窗内容会被传送到 body 下，继承不到页面的作用域样式，
+   因此规则放在全局，由 .file-manager-page 和弹窗的 content-class="fm-dialog" 共同命中。 */
+.file-manager-page .v-field__outline,
+.fm-dialog .v-field__outline {
+  --v-field-border-opacity: 0.16;
+}
+
+.file-manager-page .v-field:hover .v-field__outline,
+.fm-dialog .v-field:hover .v-field__outline {
+  --v-field-border-opacity: 0.3;
+}
+
+.file-manager-page .v-field.v-field--focused,
+.fm-dialog .v-field.v-field--focused {
+  box-shadow: 0 0 0 4px rgba(var(--v-theme-primary), 0.12);
+}
+
 /* ===== 渲染后的 Markdown / 富文本正文 ===== */
 .markdown-body {
   overflow-wrap: anywhere;

@@ -52,6 +52,19 @@
               >
                 加密
               </v-chip>
+              <span v-if="item.folderName" class="file-row__meta-item">
+                <v-icon size="14" icon="mdi-folder-outline"></v-icon>
+                {{ item.folderName }}
+              </span>
+              <span
+                v-for="tag in (item.tags || []).slice(0, 3)"
+                :key="tag.id"
+                class="file-row__tag"
+                :style="tagChipStyle(tag)"
+              >{{ tag.name }}</span>
+              <span v-if="(item.tags || []).length > 3" class="file-row__tag file-row__tag--more">
+                +{{ item.tags.length - 3 }}
+              </span>
             </div>
           </div>
 
@@ -298,6 +311,17 @@ export default {
       this.snackbar = true
     },
 
+    tagChipStyle (tag) {
+      const value = String(tag.color || '#1976D2').replace('#', '')
+      const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value
+      const num = parseInt(full, 16)
+      const color = Number.isNaN(num) ? '#1976D2' : (tag.color || '#1976D2')
+      const r = (num >> 16) & 255
+      const g = (num >> 8) & 255
+      const b = num & 255
+      return { background: Number.isNaN(num) ? 'rgba(25,118,210,0.12)' : `rgba(${r}, ${g}, ${b}, 0.12)`, color }
+    },
+
     async copy () {
       const ok = await copyText(this.successShareInfo)
       this.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择内容复制', ok ? 'success' : 'error')
@@ -462,6 +486,25 @@ export default {
 
 .file-row__chip {
   cursor: pointer;
+}
+
+.file-row__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row__tag--more {
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  color: rgba(var(--v-theme-on-surface), 0.6);
 }
 
 .file-row__actions {

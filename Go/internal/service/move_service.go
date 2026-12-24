@@ -42,6 +42,23 @@ func (s *MoveService) ExportAll() (*model.MoveAllData, error) {
 	if err := s.DB.Find(&data.File).Error; err != nil {
 		return nil, err
 	}
+	// v2 文件管理数据（旧版本导入包不含这些字段，不影响兼容）
+	if err := s.DB.Find(&data.Folders).Error; err != nil {
+		return nil, err
+	}
+	if err := s.DB.Find(&data.FileTags).Error; err != nil {
+		return nil, err
+	}
+	if err := s.DB.Find(&data.FileTagRels).Error; err != nil {
+		return nil, err
+	}
+	// v3 文本分享标签数据（旧版本导入包不含这些字段，不影响兼容）
+	if err := s.DB.Find(&data.ShareTags).Error; err != nil {
+		return nil, err
+	}
+	if err := s.DB.Find(&data.ShareTagRels).Error; err != nil {
+		return nil, err
+	}
 	return data, nil
 }
 
@@ -84,9 +101,34 @@ func (s *MoveService) ImportAll(data *model.MoveAllData) error {
 				return fmt.Errorf("share: %w", err)
 			}
 		}
+		if len(data.Folders) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.Folders).Error; err != nil {
+				return fmt.Errorf("folders: %w", err)
+			}
+		}
+		if len(data.FileTags) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.FileTags).Error; err != nil {
+				return fmt.Errorf("file_tags: %w", err)
+			}
+		}
 		if len(data.File) > 0 {
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.File).Error; err != nil {
 				return fmt.Errorf("file: %w", err)
+			}
+		}
+		if len(data.FileTagRels) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.FileTagRels).Error; err != nil {
+				return fmt.Errorf("file_tag_rels: %w", err)
+			}
+		}
+		if len(data.ShareTags) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.ShareTags).Error; err != nil {
+				return fmt.Errorf("share_tags: %w", err)
+			}
+		}
+		if len(data.ShareTagRels) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.ShareTagRels).Error; err != nil {
+				return fmt.Errorf("share_tag_rels: %w", err)
 			}
 		}
 		// 重算 DiskMessage.userDisk = 全部文件 size 之和，对齐 /api/admin/move/file/save

@@ -3,8 +3,8 @@ package controller
 import (
 	"log"
 	"net/http"
-	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 
@@ -77,7 +77,7 @@ func (f *FileController) UploadFileMax(c *gin.Context) {
 		c.JSON(200, model.OkWithMessage(msg))
 		return
 	}
-	if user != nil && user.Username == "admin" {
+	if user != nil && user.IsAdmin() {
 		disked.UploadFileMax = body.UploadFileMax
 		msg := f.FileService.UploadFileMax(disked)
 		log.Printf("[INFO] [UploadFileMax] user=%s ip=%s type=filemax result=%s", username, ip, msg)
@@ -88,7 +88,7 @@ func (f *FileController) UploadFileMax(c *gin.Context) {
 	c.JSON(200, model.Ok().Put("data", disked))
 }
 
-// Upload POST /api/upload （multipart files[], type 默认 0）
+// Upload POST /api/upload （multipart files[]，type 默认 0，folderId 默认 0 根目录）
 func (f *FileController) Upload(c *gin.Context) {
 	form, err := c.MultipartForm()
 	if err != nil {
@@ -99,13 +99,17 @@ func (f *FileController) Upload(c *gin.Context) {
 	files := form.File["files"]
 	typeStr := c.DefaultPostForm("type", "0")
 	tp, _ := strconv.Atoi(typeStr)
+	folderID, _ := strconv.ParseInt(strings.TrimSpace(c.DefaultPostForm("folderId", "0")), 10, 64)
+	if folderID < 0 {
+		folderID = 0
+	}
 
 	username, ip := f.actor(c)
-	vditor := f.FileService.Save(files)
+	vditor := f.FileService.Save(files, folderID)
 	succMap, _ := vditor.Data["succMap"].(map[string]string)
 	errFiles, _ := vditor.Data["errFiles"].([]string)
-	log.Printf("[INFO] [Upload] user=%s ip=%s total=%d success=%d failed=%d type=%d",
-		username, ip, len(files), len(succMap), len(errFiles), tp)
+	log.Printf("[INFO] [Upload] user=%s ip=%s total=%d success=%d failed=%d type=%d folderId=%d",
+		username, ip, len(files), len(succMap), len(errFiles), tp, folderID)
 	if tp == 1 {
 		// wangeditor 格式
 		data := map[string]string{}
@@ -121,24 +125,105 @@ func (f *FileController) Upload(c *gin.Context) {
 }
 
 // LoadAll GET /api/file/list
+// 兼容原有 page/size/key 参数，新增 folderId/tagIds/untagged/type/shared/sort/order 筛选与排序
 func (f *FileController) LoadAll(c *gin.Context) {
-	page := atoiDefault(c.Query("page"), 1)
-	size := atoiDefault(c.Query("size"), 20)
-	key := c.Query("key")
-	res, err := f.FileService.LoadAll(page, size, key)
+	q := &service.FileQuery{
+		Page:   atoiDefault(c.Query("page"), 1),
+		Size:   atoiDefault(c.Query("size"), 20),
+		Key:    c.Query("key"),
+		Type:   strings.ToLower(strings.TrimSpace(c.Query("type"))),
+		Sort:   c.Query("sort"),
+		Order:  c.Query("order"),
+		Viewer: middleware.CurrentUser(c),
+	}
+	if !service.IsValidFileType(q.Type) {
+		c.JSON(200, model.OkWithCode(400, "文件类型筛选参数错误"))
+		return
+	}
+	if v := strings.TrimSpace(c.Query("folderId")); v != "" && v != "all" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			c.JSON(200, model.OkWithCode(400, "文件夹参数错误"))
+			return
+		}
+		if id < 0 {
+			id = 0
+		}
+		q.FolderID = &id
+	}
+	tagIDs, err := parseIDList(c.QueryArray("tagIds"))
 	if err != nil {
-		log.Printf("[ERROR] [LoadAll] page=%d size=%d key=%s %v", page, size, key, err)
+		c.JSON(200, model.OkWithCode(400, "标签筛选参数错误"))
+		return
+	}
+	q.TagIDs = tagIDs
+	if v := strings.TrimSpace(c.Query("untagged")); v == "1" || strings.EqualFold(v, "true") {
+		q.Untagged = true
+	}
+	if v := strings.TrimSpace(c.Query("shared")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			c.JSON(200, model.OkWithCode(400, "共享状态筛选参数错误"))
+			return
+		}
+		q.Shared = &b
+	}
+
+	res, err := f.FileService.ListFiles(q)
+	if err != nil {
+		log.Printf("[ERROR] [LoadAll] query=%+v err=%v", q, err)
 		c.JSON(200, model.OkWithCode(500, err.Error()))
 		return
 	}
 	c.JSON(200, model.Ok().Put("page", res))
 }
 
+// BatchDelete POST /api/file/batch/delete
+func (f *FileController) BatchDelete(c *gin.Context) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		c.JSON(200, model.OkWithCode(400, "请选择要删除的文件"))
+		return
+	}
+	username, ip := f.actor(c)
+	deleted, err := f.FileService.DeleteByIDs(req.IDs, middleware.CurrentUser(c))
+	if err != nil {
+		log.Printf("[ERROR] [BatchDelete] user=%s ip=%s ids=%v err=%v", username, ip, req.IDs, err)
+		c.JSON(200, model.OkWithCode(500, "批量删除失败"))
+		return
+	}
+	log.Printf("[INFO] [BatchDelete] user=%s ip=%s requested=%d deleted=%d", username, ip, len(req.IDs), deleted)
+	c.JSON(200, model.Ok().Put("data", gin.H{"deleted": deleted}))
+}
+
+// BatchMove POST /api/file/batch/move
+func (f *FileController) BatchMove(c *gin.Context) {
+	var req struct {
+		IDs      []int64 `json:"ids"`
+		FolderID int64   `json:"folderId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
+		c.JSON(200, model.OkWithCode(400, "请选择要移动的文件"))
+		return
+	}
+	username, ip := f.actor(c)
+	moved, err := f.FileService.MoveFiles(req.IDs, req.FolderID, middleware.CurrentUser(c))
+	if err != nil {
+		log.Printf("[WARN] [BatchMove] user=%s ip=%s ids=%v folderId=%d err=%v", username, ip, req.IDs, req.FolderID, err)
+		c.JSON(200, model.OkWithCode(400, err.Error()))
+		return
+	}
+	log.Printf("[INFO] [BatchMove] user=%s ip=%s requested=%d moved=%d folderId=%d", username, ip, len(req.IDs), moved, req.FolderID)
+	c.JSON(200, model.Ok().Put("data", gin.H{"moved": moved}))
+}
+
 // ListPublic GET /api/shared/file/list 已共享文件列表（需登录）
 func (f *FileController) ListPublic(c *gin.Context) {
 	page := atoiDefault(c.Query("page"), 1)
 	size := atoiDefault(c.Query("size"), 20)
-	res, err := f.FileService.LoadPublicFiles(page, size)
+	res, err := f.FileService.LoadPublicFiles(page, size, middleware.CurrentUser(c))
 	if err != nil {
 		log.Printf("[ERROR] [ListPublic] page=%d size=%d %v", page, size, err)
 		c.JSON(200, model.OkWithCode(500, err.Error()))
@@ -156,7 +241,7 @@ func (f *FileController) Delete(c *gin.Context) {
 		return
 	}
 	username, ip := f.actor(c)
-	status := f.FileService.Delete(&fm)
+	status := f.FileService.Delete(&fm, middleware.CurrentUser(c))
 	log.Printf("[INFO] [Delete] user=%s ip=%s id=%v name=%s status=%d", username, ip, fm.ID, fm.UploadFilename, status)
 	c.JSON(200, model.OkStatus(status))
 }
@@ -169,10 +254,51 @@ func (f *FileController) Rename(c *gin.Context) {
 		c.JSON(200, model.OkWithCode(500, err.Error()))
 		return
 	}
+	fm.UploadFilename = strings.TrimSpace(fm.UploadFilename)
+	if fm.UploadFilename == "" {
+		c.JSON(200, model.OkWithCode(400, "文件名不能为空"))
+		return
+	}
+	if len([]rune(fm.UploadFilename)) > 255 || strings.ContainsAny(fm.UploadFilename, `\/:*?"<>|`) {
+		c.JSON(200, model.OkWithCode(400, "文件名不合法或过长"))
+		return
+	}
 	username, ip := f.actor(c)
-	status := f.FileService.Rename(&fm)
+	status := f.FileService.Rename(&fm, middleware.CurrentUser(c))
 	log.Printf("[INFO] [Rename] user=%s ip=%s id=%v name=%s status=%d", username, ip, fm.ID, fm.UploadFilename, status)
 	c.JSON(200, model.OkStatus(status))
+}
+
+// parseInt64Query 解析整型 query 参数，缺省或空字符串返回默认值
+func parseInt64Query(c *gin.Context, key string, def int64) (int64, error) {
+	v := strings.TrimSpace(c.Query(key))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+// parseIDList 解析逗号分隔或重复参数形式的 ID 列表
+func parseIDList(values []string) ([]int64, error) {
+	ids := make([]int64, 0)
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			n, err := strconv.ParseInt(part, 10, 64)
+			if err != nil || n <= 0 {
+				return nil, strconv.ErrSyntax
+			}
+			ids = append(ids, n)
+		}
+	}
+	return ids, nil
 }
 
 // Get GET /api/upload/file/:date/*filename
@@ -203,6 +329,12 @@ func (f *FileController) Get(c *gin.Context) {
 		c.JSON(http.StatusNotFound, model.OkWithCode(404, "没有找到相应的资源！").Put("error", "no power!"))
 		return
 	}
+	// 私有标签内容保护：带有私有标签的文件仅所有者与管理员可访问，其余请求按资源不存在处理
+	if !f.FileService.CanAccessStoredFile(date, path.Base(filename), middleware.CurrentUser(c)) {
+		log.Printf("[WARN] [Get] private file denied user=%s ip=%s date=%s file=%s", username, ip, date, filename)
+		c.JSON(http.StatusNotFound, model.OkWithCode(404, "没有找到相应的资源！"))
+		return
+	}
 	// 解析并约束路径必须位于 file 根目录内，杜绝 ../ 路径穿越读取任意文件
 	absPath, err := utils.ResolveUnderRoot(date, filename)
 	if err != nil {
@@ -217,11 +349,16 @@ func (f *FileController) Get(c *gin.Context) {
 	}
 	log.Printf("[INFO] [Get] user=%s ip=%s date=%s file=%s type=%s", username, ip, date, filename, typ)
 	c.Header("Content-Type", service.ContentType(filename))
+	// type 仅允许 inline / attachment，防止任意字符串进入响应头
+	disposition := "inline"
+	if typ == "attachment" {
+		disposition = "attachment"
+	}
 	display := filename
 	if name != "" {
-		display = url.QueryEscape(name)
+		display = name
 	}
-	c.Header("Content-Disposition", typ+"; filename="+display)
+	c.Header("Content-Disposition", service.ContentDisposition(disposition, display))
 	// 上传文件以 date/filename 寻址，路径内容视为不可变，启用浏览器长缓存以避免每次重新拉取
 	c.Header("Cache-Control", "public, max-age=604800")
 	c.File(absPath)

@@ -43,8 +43,7 @@ func (l *LoginController) GetIp(c *gin.Context) {
 
 // LoginCheck GET /api/login/check
 func (l *LoginController) LoginCheck(c *gin.Context) {
-	sess := sessions.Default(c)
-	if u := sess.Get(middleware.SessionLoginUser); u != nil {
+	if u := middleware.CurrentUser(c); u != nil {
 		c.JSON(200, model.Ok().Put("data", u))
 		return
 	}
@@ -81,26 +80,12 @@ func (l *LoginController) Login(c *gin.Context) {
 	c.JSON(200, model.OkWithCode(400, "账号或密码错误"))
 }
 
-// ChangePassword POST /api/admin/change/password
-func (l *LoginController) ChangePassword(c *gin.Context) {
-	var u model.User
-	if err := c.ShouldBindJSON(&u); err != nil {
-		c.JSON(200, model.OkWithCode(400, "请求格式错误"))
-		return
-	}
-	login, err := l.UserService.ChangePassword(&u)
-	if err != nil {
-		c.JSON(200, model.OkWithCode(500, err.Error()))
-		return
-	}
-	if login == nil {
-		c.JSON(200, model.Ok().Put("data", ""))
-		return
-	}
+// Logout POST /api/logout 退出登录
+func (l *LoginController) Logout(c *gin.Context) {
 	sess := sessions.Default(c)
 	sess.Delete(middleware.SessionLoginUser)
 	_ = sess.Save()
-	c.JSON(200, model.Ok().Put("data", login))
+	c.JSON(200, model.Ok())
 }
 
 // AddWhitelist POST /api/admin/whitelist/add （body 为 JSON 字符串 IP）

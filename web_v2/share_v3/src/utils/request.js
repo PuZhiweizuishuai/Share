@@ -63,10 +63,14 @@ export async function request (path, options = {}) {
 
   const controller = new AbortController()
   let timedOut = false
-  const timer = window.setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, timeout)
+  let timer = null
+  // timeout <= 0 表示不限制超时（大文件上传等场景）
+  if (timeout > 0) {
+    timer = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeout)
+  }
 
   const abortFromOuter = () => controller.abort()
   if (signal) {
@@ -141,7 +145,9 @@ export async function request (path, options = {}) {
       data: null,
     }
   } finally {
-    window.clearTimeout(timer)
+    if (timer) {
+      window.clearTimeout(timer)
+    }
     if (signal) {
       signal.removeEventListener('abort', abortFromOuter)
     }

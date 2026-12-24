@@ -5,6 +5,7 @@ import "time"
 // 返回码，对齐 Spring enums.ReturnCodeEnum
 const (
 	StatusSuccess      = 200
+	StatusForbidden    = 403
 	StatusErrorShareId = 1001
 	StatusErrorFileId  = 2001
 )
@@ -46,6 +47,10 @@ func CodeMessage(code int) string {
 		return "错误的分享ID！"
 	case StatusErrorFileId:
 		return "文件不存在，或者文件ID错误！"
+	case StatusForbidden:
+		return "无权访问或操作该内容"
+	case 500:
+		return "操作失败，请稍后重试"
 	default:
 		return ""
 	}
@@ -88,6 +93,26 @@ type MoveAllData struct {
 	Disk      *DiskMessage   `json:"disk"`
 	Share     []Share        `json:"share"`
 	File      []FileMessage  `json:"file"`
+	// v2 文件管理新增表，旧版导出包不含这些字段，导入时自动跳过
+	Folders     []FileFolder `json:"folders,omitempty"`
+	FileTags    []FileTag    `json:"fileTags,omitempty"`
+	FileTagRels []FileTagRel `json:"fileTagRels,omitempty"`
+	// v3 文本分享标签新增表，旧版导出包不含这些字段，导入时自动跳过
+	ShareTags    []ShareTag    `json:"shareTags,omitempty"`
+	ShareTagRels []ShareTagRel `json:"shareTagRels,omitempty"`
+}
+
+// FileItem 文件列表响应项：在既有 FileMessage 字段基础上附带标签与所在文件夹名
+type FileItem struct {
+	FileMessage
+	Tags       []FileTag `json:"tags"`
+	FolderName string    `json:"folderName,omitempty"`
+}
+
+// ShareItem 文本分享列表响应项：在既有 Share 字段基础上附带标签列表
+type ShareItem struct {
+	Share
+	Tags []ShareTag `json:"tags"`
 }
 
 // 视图日志类型常量，对齐 Spring WebConstant

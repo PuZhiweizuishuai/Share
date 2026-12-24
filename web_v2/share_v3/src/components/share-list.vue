@@ -27,6 +27,20 @@
         <v-spacer></v-spacer>
 
         <div class="share-card__actions">
+          <v-tooltip v-if="showShareBtn" text="设置标签">
+            <template #activator="{ props }">
+              <v-btn
+                v-bind="props"
+                icon="mdi-tag-outline"
+                variant="text"
+                size="small"
+                color="primary"
+                aria-label="设置标签"
+                @click="openTagDialog(item)"
+              ></v-btn>
+            </template>
+          </v-tooltip>
+
           <v-tooltip v-if="item.publicUser" text="查看共享状态">
             <template #activator="{ props }">
               <v-chip
@@ -73,6 +87,18 @@
             </template>
           </v-tooltip>
         </div>
+      </div>
+
+      <div v-if="item.tags && item.tags.length" class="share-card__tags">
+        <v-icon icon="mdi-tag-multiple-outline" size="14" class="share-card__tags-icon"></v-icon>
+        <span
+          v-for="tag in item.tags"
+          :key="tag.id"
+          class="share-card__tag"
+          :style="tagChipStyle(tag)"
+        >
+          <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon>{{ tag.name }}
+        </span>
       </div>
 
       <v-divider></v-divider>
@@ -208,6 +234,22 @@
       </template>
     </AppDialog>
 
+    <!-- 设置标签 -->
+    <TagAssignDialog
+      v-model="showTagAssign"
+      :tags="tagOptions"
+      :initial-tag-ids="tagAssignTagIds"
+      mode="replace"
+      :target-label="tagAssignLabel"
+      target-icon="mdi-text-box-outline"
+      :allow-private="showShareBtn"
+      title="设置分享标签"
+      subtitle="点击选择标签，保存后将替换这条分享的标签；私有标签仅自己可见"
+      :loading="tagging"
+      :create-tag="createNewTag"
+      @confirm="confirmTagAssign"
+    ></TagAssignDialog>
+
     <v-snackbar v-model="snackbar" :color="snackbarColor">
       {{ message }}
     </v-snackbar>
@@ -220,7 +262,8 @@ import ShowMarkdown from '@/components/vditor/show-markdown.vue'
 import ViewLogTable from '@/components/view-log-list.vue'
 import AppDialog from '@/components/ui/app-dialog.vue'
 import ConfirmDialog from '@/components/ui/confirm-dialog.vue'
-import { formatDateTime, excerpt } from '@/utils/format'
+import TagAssignDialog from '@/components/file-manager/tag-assign-dialog.vue'
+import { formatDateTime, excerpt, tagChipStyle } from '@/utils/format'
 import { copyText } from '@/utils/clipboard'
 
 // 富文本展示依赖体积较大的 wangEditor，按需加载，避免拖慢首屏
@@ -228,13 +271,23 @@ const ShowHtml = defineAsyncComponent(() => import('@/components/wangeditor/show
 
 export default {
   name: 'ShareList',
-  components: { ShowMarkdown, ShowHtml, ViewLogTable, AppDialog, ConfirmDialog },
+  components: { ShowMarkdown, ShowHtml, ViewLogTable, AppDialog, ConfirmDialog, TagAssignDialog },
   props: {
     shareList: {
       type: Array,
       default: () => []
+    },
+    // 父级可传入标签列表与创建方法；未传入时组件自行加载与创建
+    tags: {
+      type: Array,
+      default: null
+    },
+    createTag: {
+      type: Function,
+      default: null
     }
   },
+  emits: ['refresh', 'tags-updated'],
   data () {
     return {
       showDelete: false,
@@ -250,17 +303,97 @@ export default {
       cancelling: false,
       showShareBtn: false,
       expandedIds: [],
+      localTags: [],
+      showTagAssign: false,
+      tagAssignTarget: {},
+      tagAssignLabel: '',
+      tagAssignTagIds: [],
+      tagging: false,
       snackbar: false,
       message: '',
       snackbarColor: 'success'
     }
   },
+  computed: {
+    tagOptions () {
+      return Array.isArray(this.tags) ? this.tags : this.localTags
+    }
+  },
   created () {
     this.checkLogin()
+    if (!this.tags) {
+      this.loadTags()
+    }
   },
   methods: {
     formatDateTime,
     excerpt,
+    tagChipStyle,
+
+    loadTags () {
+      this.httpGet('/share/tags', (json) => {
+        if (json.status === 200 && Array.isArray(json.data)) {
+          this.localTags = json.data
+        }
+      })
+    },
+
+    openTagDialog (item) {
+      if (!this.showShareBtn) {
+        this.toast('请先登录后再管理标签', 'warning')
+        return
+      }
+      this.tagAssignTarget = item
+      this.tagAssignLabel = excerpt(item.data, 60)
+      this.tagAssignTagIds = (item.tags || []).map((t) => t.id)
+      this.showTagAssign = true
+    },
+
+    createNewTag (payload) {
+      if (this.createTag) {
+        return this.createTag(payload)
+      }
+      return new Promise((resolve) => {
+        this.httpPost('/share/tags/create', payload, (json) => {
+          if (json.status === 200 && json.data) {
+            this.loadTags()
+            resolve({ success: true, tag: json.data })
+          } else {
+            resolve({ success: false, message: json.message || '创建标签失败' })
+          }
+        })
+      })
+    },
+
+    confirmTagAssign (tagIds) {
+      if (this.tagging) {
+        return
+      }
+      const target = this.tagAssignTarget || {}
+      if (!target.id) {
+        this.showTagAssign = false
+        return
+      }
+      this.tagging = true
+      this.httpPost('/share/tags/apply', {
+        shareIds: [target.id],
+        tagIds,
+        mode: 'replace'
+      }, (json) => {
+        this.tagging = false
+        if (json.status === 200) {
+          this.showTagAssign = false
+          this.toast('标签已更新')
+          if (!this.tags) {
+            this.loadTags()
+          }
+          this.$emit('tags-updated')
+          this.$emit('refresh')
+        } else {
+          this.toast(json.message || '标签更新失败', 'error')
+        }
+      })
+    },
 
     toast (message, color = 'success') {
       this.message = message
@@ -413,6 +546,34 @@ export default {
   margin-right: 4px;
 }
 
+.share-card__tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+
+.share-card__tags-icon {
+  color: rgba(var(--v-theme-on-surface), 0.4);
+  flex-shrink: 0;
+}
+
+.share-card__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 20px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .share-card__body {
   padding: 16px;
 }
@@ -484,6 +645,10 @@ export default {
 @media (max-width: 600px) {
   .share-card__head {
     padding: 10px 12px;
+  }
+
+  .share-card__tags {
+    padding: 0 12px 8px;
   }
 
   .share-card__body {
