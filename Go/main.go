@@ -98,7 +98,8 @@ func main() {
 	if err := aiConfigCache.Init(); err != nil {
 		log.Printf("警告：AI 配置缓存初始化失败: %v", err)
 	}
-	loginCount := cache.NewLoginCountCache(cfg.Share.MaxLoginCount)
+	// 登录 / 注册基于 IP 的失败限流：失败次数达到 max-login-count（默认 3）后封禁 1 小时
+	authLimiter := cache.NewAuthLimiter(cfg.Share.MaxLoginCount, time.Hour, time.Hour)
 	publicLimiter := cache.NewLimiter(cfg.Share.PublicRateLimitPerMin, time.Minute)
 
 	// 4. 初始化 IP 地理位置查询（内嵌 xdb 或外部文件），对齐 Spring Searcher Bean
@@ -150,7 +151,7 @@ func main() {
 	initDiskMessage(db, cfg.Share.MaxFileSizeMB)
 
 	// 8. 启动定时任务，对齐 Spring @Scheduled
-	startScheduledTasks(loginCount, publicLimiter, db)
+	startScheduledTasks(authLimiter, publicLimiter, db)
 
 	// 9. 打印本机 IP，对齐 Spring "当前系统IP为：..."
 	printLocalIPs()
@@ -161,7 +162,7 @@ func main() {
 		IpCache:         ipCache,
 		TagCache:        tagCache,
 		AiConfigCache:   aiConfigCache,
-		LoginCount:      loginCount,
+		AuthLimiter:     authLimiter,
 		PublicLimiter:   publicLimiter,
 		IpSearcher:      ipSearcher,
 		IsProxy:         cfg.Share.IsTheProxyConfigured,
@@ -262,16 +263,16 @@ func updateAvailableDisk(db *gorm.DB) {
 }
 
 // startScheduledTasks 启动定时任务，对齐 Spring @Scheduled
-//   - LoginCountTasks.cleanLoginCount: 每 1 小时清理登录失败计数
+//   - LoginCountTasks.cleanLoginCount: 每 1 小时清理登录 / 注册失败限流记录
 //   - DiskMessageTasks.setAvailableDisk: 每 6 小时更新磁盘可用空间
-func startScheduledTasks(loginCount *cache.LoginCountCache, publicLimiter *cache.Limiter, db *gorm.DB) {
-	// 登录失败计数清理：每 1 小时
+func startScheduledTasks(authLimiter *cache.AuthLimiter, publicLimiter *cache.Limiter, db *gorm.DB) {
+	// 登录 / 注册失败限流记录清理：每 1 小时
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
 		for range ticker.C {
-			loginCount.Clean()
-			log.Println("完成登录失败用户登录次数重置！")
+			authLimiter.Clean()
+			log.Println("完成登录 / 注册失败限流记录清理！")
 		}
 	}()
 

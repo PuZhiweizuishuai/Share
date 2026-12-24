@@ -5,7 +5,7 @@ server:
 share:
   # 是否配置代理访问，前置 nginx 等代理时改为 true，防止用户 IP 伪造
   is-the-proxy-configured: false
-  # 同一 IP 最大登录失败次数，超过则锁定一小时
+  # 登录 / 注册接口同一 IP 最大失败次数，达到后禁止访问这两个接口 1 小时
   max-login-count: 3
   # 是否返回 IP 地理位置 / 记录访问日志的城市
   open-ip-address: true

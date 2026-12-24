@@ -13,7 +13,7 @@ type Config struct {
 	} `yaml:"server"`
 	Share struct {
 		IsTheProxyConfigured bool   `yaml:"is-the-proxy-configured"`
-		MaxLoginCount        int    `yaml:"max-login-count"`
+		MaxLoginCount        int    `yaml:"max-login-count"` // 登录 / 注册接口同一 IP 最大失败次数，达到后禁止访问 1 小时
 		OpenIpAddress        bool   `yaml:"open-ip-address"`
 		IpDbPath             string `yaml:"ip-db-path"`
 		MaxFileSizeMB        int64  `yaml:"max-file-size-mb"`

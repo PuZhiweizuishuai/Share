@@ -19,7 +19,7 @@ import (
 type LoginController struct {
 	IpCache       *cache.IpCache
 	UserService   *service.UserService
-	LoginCount    *cache.LoginCountCache
+	AuthLimiter   *cache.AuthLimiter
 	SearchIp      func(string) string
 	OpenIpAddress bool
 	IsProxy       bool
@@ -51,33 +51,31 @@ func (l *LoginController) LoginCheck(c *gin.Context) {
 }
 
 // Login POST /api/login
+// 登录失败按 IP 计数（与注册共用同一限流器），失败次数超限后该 IP 被禁止访问一小时。
 func (l *LoginController) Login(c *gin.Context) {
 	var u model.User
 	if err := c.ShouldBindJSON(&u); err != nil {
-		c.JSON(200, model.OkWithCode(400, "请求格式错误"))
-		return
-	}
-	ip := utils.GetIpAddr(c.Request, l.IsProxy)
-	if !l.LoginCount.Check(ip) {
-		c.JSON(200, model.OkWithCode(400, "登录错误次数超限，请稍后再试"))
+		blocked := middleware.MarkAuthFailure(c, l.AuthLimiter)
+		c.JSON(200, model.OkWithCode(400, middleware.AuthFailureMessage("请求格式错误", blocked)))
 		return
 	}
 	login, err := l.UserService.Login(&u)
 	if err != nil {
+		// 服务内部异常不计入 IP 失败次数，避免系统故障时误封正常用户
 		c.JSON(200, model.OkWithCode(500, err.Error()))
 		return
 	}
 	if login != nil {
+		middleware.MarkAuthSuccess(c, l.AuthLimiter)
 		sess := sessions.Default(c)
 		sess.Set(middleware.SessionLoginUser, login)
 		sess.Options(sessions.Options{Path: "/", HttpOnly: true, MaxAge: 0, SameSite: http.SameSiteLaxMode})
 		_ = sess.Save()
-		l.LoginCount.Delete(ip)
 		c.JSON(200, model.Ok().Put("data", login))
 		return
 	}
-	l.LoginCount.Add(ip)
-	c.JSON(200, model.OkWithCode(400, "账号或密码错误"))
+	blocked := middleware.MarkAuthFailure(c, l.AuthLimiter)
+	c.JSON(200, model.OkWithCode(400, middleware.AuthFailureMessage("账号或密码错误", blocked)))
 }
 
 // Logout POST /api/logout 退出登录

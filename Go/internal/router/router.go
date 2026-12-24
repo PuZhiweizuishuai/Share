@@ -25,7 +25,7 @@ type Deps struct {
 	IpCache       *cache.IpCache
 	TagCache      *cache.TagCache
 	AiConfigCache *cache.AiConfigCache
-	LoginCount    *cache.LoginCountCache
+	AuthLimiter   *cache.AuthLimiter
 	PublicLimiter *cache.Limiter
 	IpSearcher    *utils.IpSearcher
 	IsProxy       bool
@@ -61,7 +61,7 @@ func New(d *Deps) *gin.Engine {
 	loginCtrl := &controller.LoginController{
 		IpCache:       d.IpCache,
 		UserService:   d.UserService,
-		LoginCount:    d.LoginCount,
+		AuthLimiter:   d.AuthLimiter,
 		SearchIp:      nil,
 		OpenIpAddress: d.OpenIpAddr,
 		IsProxy:       d.IsProxy,
@@ -69,7 +69,7 @@ func New(d *Deps) *gin.Engine {
 	if d.IpSearcher != nil {
 		loginCtrl.SearchIp = d.IpSearcher.Search
 	}
-	userCtrl := &controller.UserController{Service: d.UserService}
+	userCtrl := &controller.UserController{Service: d.UserService, AuthLimiter: d.AuthLimiter}
 	shareCtrl := &controller.ShareController{ShareService: d.ShareService}
 	fileCtrl := &controller.FileController{FileService: d.FileService, IpCache: d.IpCache, IsProxy: d.IsProxy}
 	tagCtrl := &controller.TagController{Cache: d.TagCache}
@@ -92,12 +92,14 @@ func New(d *Deps) *gin.Engine {
 	{
 		pub.GET("/test", testCtrl.Name)
 		pub.GET("/ip", loginCtrl.GetIp)
+		// 登录与注册共用基于 IP 的失败限流：失败 3 次后该 IP 被禁止访问这两个接口 1 小时
+		authLimit := middleware.AuthRateLimit(d.AuthLimiter, d.IsProxy)
 		pub.GET("/login/check", loginCtrl.LoginCheck)
-		pub.POST("/login", loginCtrl.Login)
+		pub.POST("/login", authLimit, loginCtrl.Login)
 		pub.POST("/logout", loginCtrl.Logout)
 		// 用户注册（公开），接口限流防止批量注册
 		pub.GET("/register/config", userCtrl.RegisterConfig)
-		registerGroup := pub.Group("/register", middleware.RateLimit(d.PublicLimiter, d.IsProxy))
+		registerGroup := pub.Group("/register", middleware.RateLimit(d.PublicLimiter, d.IsProxy), authLimit)
 		{
 			registerGroup.POST("", userCtrl.Register)
 		}

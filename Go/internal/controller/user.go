@@ -6,6 +6,7 @@ import (
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 
+	"share-go/internal/cache"
 	"share-go/internal/middleware"
 	"share-go/internal/model"
 	"share-go/internal/service"
@@ -13,7 +14,8 @@ import (
 
 // UserController 用户注册、管理员账号管理与个人密码修改接口
 type UserController struct {
-	Service *service.UserService
+	Service     *service.UserService
+	AuthLimiter *cache.AuthLimiter
 }
 
 type registerReq struct {
@@ -62,17 +64,21 @@ func (u *UserController) RegisterConfig(c *gin.Context) {
 }
 
 // Register POST /api/register （公开）用户自助注册
+// 注册失败按 IP 计数（与登录共用同一限流器），失败次数超限后该 IP 被禁止访问一小时。
 func (u *UserController) Register(c *gin.Context) {
 	var req registerReq
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(200, model.OkWithCode(400, "请求参数格式错误"))
+		blocked := middleware.MarkAuthFailure(c, u.AuthLimiter)
+		c.JSON(200, model.OkWithCode(400, middleware.AuthFailureMessage("请求参数格式错误", blocked)))
 		return
 	}
 	user, err := u.Service.Register(req.Email, req.Username, req.Password)
 	if err != nil {
-		c.JSON(200, model.OkWithCode(400, err.Error()))
+		blocked := middleware.MarkAuthFailure(c, u.AuthLimiter)
+		c.JSON(200, model.OkWithCode(400, middleware.AuthFailureMessage(err.Error(), blocked)))
 		return
 	}
+	middleware.MarkAuthSuccess(c, u.AuthLimiter)
 	log.Printf("[INFO] [Register] username=%s email=%s success", user.Username, user.Email)
 	c.JSON(200, model.Ok().Put("data", user))
 }
