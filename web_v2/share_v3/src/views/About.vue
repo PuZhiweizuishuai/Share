@@ -5,7 +5,15 @@
       subtitle="一个轻量的文本与文件分享工具"
       icon="mdi-information-outline"
       :chips="[{ icon: 'mdi-code-tags', text: '开源项目' }]"
-    ></PageHeader>
+    >
+        <v-img
+          src="/favicon.png"
+          alt="发起分享示意图"
+          max-height="150"
+          contain
+        ></v-img>
+  
+    </PageHeader>
 
     <v-card class="mt-4">
       <v-card-item>

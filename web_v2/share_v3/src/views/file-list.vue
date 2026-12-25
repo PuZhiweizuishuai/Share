@@ -331,6 +331,7 @@
               @update:model-value="onViewModeChange"
             >
               <v-btn value="list" icon="mdi-view-list-outline" size="small" aria-label="列表视图"></v-btn>
+              <span>&nbsp;</span>
               <v-btn value="grid" icon="mdi-view-grid-outline" size="small" aria-label="网格视图"></v-btn>
             </v-btn-toggle>
           </div>
