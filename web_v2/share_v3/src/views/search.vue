@@ -7,6 +7,37 @@
       :chips="headerChips"
     ></PageHeader>
 
+    <!-- 页内搜索框：移动端顶栏搜索收起后，在这里输入关键词 -->
+    <div class="search-bar mt-4">
+      <v-text-field
+        v-model="inputKey"
+        class="search-bar__input"
+        variant="solo-filled"
+        density="comfortable"
+        flat
+        rounded="lg"
+        bg-color="surface-light"
+        placeholder="搜索文本内容、标签名与文件名"
+        prepend-inner-icon="mdi-magnify"
+        aria-label="搜索关键词"
+        clearable
+        hide-details
+        :autofocus="!displayKey"
+        @keydown.enter.prevent="doSearch"
+        @click:clear="inputKey = ''"
+      ></v-text-field>
+      <v-btn
+        color="primary"
+        variant="flat"
+        rounded="lg"
+        class="search-bar__btn"
+        prepend-icon="mdi-magnify"
+        @click="doSearch"
+      >
+        搜索
+      </v-btn>
+    </div>
+
     <v-tabs v-model="tab" class="mt-4" color="primary" density="comfortable" align-tabs="start">
       <v-tab value="text" class="search-tab">
         <v-icon icon="mdi-text-box-outline" start></v-icon>
@@ -104,6 +135,7 @@ export default {
       total: 0,
       fileTotal: 0,
       key: '',
+      inputKey: '',
       tab: 'text',
       loading: false,
       fileLoading: false,
@@ -133,6 +165,16 @@ export default {
     }
   },
   watch: {
+    // 顶栏搜索 / 浏览器前进后退改变关键词时，同步页内输入框并重新查询
+    '$route.query.key' (value) {
+      const key = value || ''
+      if (key === this.key) {
+        return
+      }
+      this.setKey(key)
+      this.getShareList()
+      this.getFileList()
+    },
     tab (value) {
       if (!this.tabInitialized) {
         return
@@ -156,6 +198,7 @@ export default {
       this.tab = 'file'
     }
     this.key = this.$route.query.key || ''
+    this.inputKey = this.displayKey
     this.getShareList()
     this.getFileList()
     this.$nextTick(() => {
@@ -168,9 +211,28 @@ export default {
       this.page = 1
       this.filePage = 1
       this.key = key
+      this.inputKey = this.displayKey
       this.textReady = false
       this.fileReady = false
       this.autoTabChecked = false
+    },
+
+    /** 页内搜索框提交 */
+    doSearch () {
+      const keyword = (this.inputKey || '').trim()
+      if (!keyword) {
+        return
+      }
+      if (keyword === this.displayKey) {
+        // 关键词未变化：直接刷新当前结果
+        this.page = 1
+        this.filePage = 1
+        this.getShareList()
+        this.getFileList()
+        return
+      }
+      // 通过路由携带关键词，watch 会统一触发查询
+      this.$router.push({ path: '/search', query: { key: keyword } })
     },
 
     checkAutoTab () {
@@ -191,6 +253,16 @@ export default {
     },
 
     getShareList () {
+      // 无关键词时不发起查询，避免直接访问搜索页触发一次无意义的列表请求
+      if (!this.key) {
+        this.shareList = []
+        this.total = 0
+        this.length = 0
+        this.loading = false
+        this.textReady = true
+        this.checkAutoTab()
+        return
+      }
       this.loading = true
       this.httpGet(
         `/share/list?page=${this.page}&size=${this.size}&key=${encodeURIComponent(this.key)}`,
@@ -212,6 +284,15 @@ export default {
     },
 
     getFileList () {
+      if (!this.key) {
+        this.fileList = []
+        this.fileTotal = 0
+        this.fileLength = 0
+        this.fileLoading = false
+        this.fileReady = true
+        this.checkAutoTab()
+        return
+      }
       this.fileLoading = true
       this.httpGet(
         `/file/list?page=${this.filePage}&size=${this.fileSize}&key=${encodeURIComponent(this.key)}`,
@@ -256,7 +337,33 @@ export default {
 </script>
 
 <style scoped>
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-bar__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.search-bar__btn {
+  height: 48px;
+  flex-shrink: 0;
+}
+
 .search-tab {
   letter-spacing: 0.2px;
+}
+
+@media (max-width: 600px) {
+  .search-bar {
+    gap: 8px;
+  }
+
+  .search-bar__btn {
+    padding-inline: 14px;
+  }
 }
 </style>

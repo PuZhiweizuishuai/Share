@@ -116,18 +116,55 @@ export default {
 
 @media (max-width: 600px) {
   .page-header__inner {
-    padding: 14px;
-    gap: 12px;
+    padding: 12px;
+    gap: 10px;
   }
 
   .page-header__icon {
-    width: 44px !important;
-    height: 44px !important;
+    width: 40px !important;
+    height: 40px !important;
   }
 
+  .page-header__icon :deep(.v-icon) {
+    font-size: 20px;
+  }
+
+  .page-header__body {
+    flex-basis: 180px;
+  }
+
+  .page-header__title {
+    font-size: 1.05rem;
+  }
+
+  .page-header__meta {
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  /* 操作区独占一行：允许换行、左对齐，避免与标题区互相挤压 */
   .page-header__actions {
     width: 100%;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+    padding-top: 10px;
+    /* 主题蓝的低透明度浅 tint，替代生硬的黑色分隔线 */
+    border-top: 1px solid rgba(var(--v-theme-primary), 0.16);
+  }
+
+  /* v-switch 根节点默认 flex:1 会撑满剩余空间挤走按钮，这里改为按内容收缩 */
+  .page-header__actions :deep(.v-input) {
+    flex: 0 0 auto;
+  }
+
+  .page-header__actions :deep(.v-btn) {
+    height: 34px;
+    padding-inline: 10px;
+  }
+
+  .page-header__actions :deep(.v-label) {
+    font-size: 0.8125rem;
   }
 }
 </style>

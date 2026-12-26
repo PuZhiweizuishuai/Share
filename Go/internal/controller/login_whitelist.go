@@ -43,11 +43,14 @@ func (l *LoginController) GetIp(c *gin.Context) {
 
 // LoginCheck GET /api/login/check
 func (l *LoginController) LoginCheck(c *gin.Context) {
+	// 附带当前 IP 是否在白名单内：前端据此决定未登录访客是否展示上传 / 新建文件夹等写操作入口
+	ip := utils.GetIpAddr(c.Request, l.IsProxy)
+	_, ipWhitelisted := l.IpCache.Get(ip)
 	if u := middleware.CurrentUser(c); u != nil {
-		c.JSON(200, model.Ok().Put("data", u))
+		c.JSON(200, model.Ok().Put("data", u).Put("ipWhitelisted", ipWhitelisted))
 		return
 	}
-	c.JSON(200, model.OkWithCode(0, "no login!"))
+	c.JSON(200, model.OkWithCode(0, "no login!").Put("ipWhitelisted", ipWhitelisted))
 }
 
 // Login POST /api/login

@@ -1,22 +1,18 @@
 <template>
   <!-- 顶部导航 -->
   <v-app-bar class="app-bar" height="64" flat border="b" color="surface">
-    <v-app-bar-nav-icon aria-label="打开导航" @click.stop="drawer = !drawer"></v-app-bar-nav-icon>
-
-    <v-toolbar-title class="app-bar__brand">
-      <router-link to="/" class="app-bar__brand-link">
-        <v-avatar color="primary" size="32" rounded="lg" variant="flat">
-          <v-icon icon="mdi-share-variant-outline" size="18" color="white"></v-icon>
-        </v-avatar>
-        <span class="text-subtitle-1 font-weight-bold text-high-emphasis">分享点啥</span>
-      </router-link>
-    </v-toolbar-title>
-
-    <!-- 搜索框绝对居中，避免受左右两侧内容宽度影响 -->
-    <div class="app-bar__center">
+    <!-- 移动端展开式搜索：点击放大镜后顶栏原地变为搜索行，提交后才跳转结果页 -->
+    <template v-if="mobileSearchOpen">
+      <v-btn
+        icon="mdi-arrow-left"
+        variant="text"
+        aria-label="收起搜索"
+        @click="closeMobileSearch"
+      ></v-btn>
       <v-text-field
+        ref="mobileSearchInput"
         v-model="searchText"
-        class="app-bar__search"
+        class="app-bar__mobile-search"
         variant="solo-filled"
         density="compact"
         flat
@@ -25,38 +21,82 @@
         placeholder="搜索分享、文件"
         prepend-inner-icon="mdi-magnify"
         aria-label="搜索"
+        enterkeyhint="search"
         clearable
         hide-details
+        autofocus
         @keydown.enter.prevent="search"
+        @keydown.esc="closeMobileSearch"
         @click:clear="searchText = ''"
       ></v-text-field>
-    </div>
+      <v-btn
+        class="ml-2 mr-1"
+        icon="mdi-magnify"
+        variant="text"
+        color="primary"
+        aria-label="搜索"
+        @click="search"
+      ></v-btn>
+    </template>
 
-    <v-spacer></v-spacer>
+    <template v-else>
+      <v-app-bar-nav-icon aria-label="打开导航" @click.stop="drawer = !drawer"></v-app-bar-nav-icon>
 
-    <v-btn
-      class="d-md-none"
-      icon="mdi-magnify"
-      variant="text"
-      aria-label="搜索"
-      @click="goSearch"
-    ></v-btn>
+      <v-toolbar-title class="app-bar__brand">
+        <router-link to="/" class="app-bar__brand-link">
+          <v-avatar color="primary" size="32" rounded="lg" variant="flat">
+            <v-icon icon="mdi-share-variant-outline" size="18" color="white"></v-icon>
+          </v-avatar>
+          <span class="text-subtitle-1 font-weight-bold text-high-emphasis">分享点啥</span>
+        </router-link>
+      </v-toolbar-title>
 
-    <v-tooltip text="新建分享" location="bottom">
-      <template #activator="{ props }">
-        <v-btn
-          v-bind="props"
-          class="ml-2"
-          color="primary"
-          variant="flat"
-          prepend-icon="mdi-plus"
-          aria-label="新建分享"
-          @click="openShare"
-        >
-          <span class="d-none d-sm-inline">新建</span>
-        </v-btn>
-      </template>
-    </v-tooltip>
+      <!-- 搜索框绝对居中，避免受左右两侧内容宽度影响 -->
+      <div class="app-bar__center">
+        <v-text-field
+          v-model="searchText"
+          class="app-bar__search"
+          variant="solo-filled"
+          density="compact"
+          flat
+          rounded="lg"
+          bg-color="surface-light"
+          placeholder="搜索分享、文件"
+          prepend-inner-icon="mdi-magnify"
+          aria-label="搜索"
+          clearable
+          hide-details
+          @keydown.enter.prevent="search"
+          @click:clear="searchText = ''"
+        ></v-text-field>
+      </div>
+
+      <v-spacer></v-spacer>
+
+      <v-btn
+        class="d-md-none"
+        icon="mdi-magnify"
+        variant="text"
+        aria-label="搜索"
+        @click="openMobileSearch"
+      ></v-btn>
+
+      <v-tooltip text="新建分享" location="bottom">
+        <template #activator="{ props }">
+          <v-btn
+            v-bind="props"
+            class="ml-2"
+            color="primary"
+            variant="flat"
+            prepend-icon="mdi-plus"
+            aria-label="新建分享"
+            @click="openShare"
+          >
+            <span class="d-none d-sm-inline">新建</span>
+          </v-btn>
+        </template>
+      </v-tooltip>
+    </template>
   </v-app-bar>
 
   <!-- 侧边导航 -->
@@ -275,6 +315,8 @@ export default {
     submitting: false,
     snackbar: false,
     searchText: '',
+    // 移动端顶栏展开式搜索的开关
+    mobileSearchOpen: false,
     color: 'success',
     message: '',
     editType: 0,
@@ -315,8 +357,15 @@ export default {
       if (this.$vuetify.display.mobile) {
         this.drawer = false
       }
+      this.mobileSearchOpen = false
       // 切换页面时刷新登录态，保证登录 / 退出后侧边栏与权限立即更新
       this.checkLogin()
+    },
+    // 拉宽到桌面尺寸时收起移动端搜索行，恢复居中的常驻搜索框
+    '$vuetify.display.mdAndUp' (value) {
+      if (value) {
+        this.mobileSearchOpen = false
+      }
     }
   },
 
@@ -464,10 +513,16 @@ export default {
       })
     },
 
-    goSearch () {
-      if (this.$route.path !== '/search') {
-        this.$router.push('/search')
-      }
+    openMobileSearch () {
+      this.mobileSearchOpen = true
+      this.$nextTick(() => {
+        this.$refs.mobileSearchInput?.focus()
+      })
+    },
+
+    closeMobileSearch () {
+      this.mobileSearchOpen = false
+      this.searchText = ''
     },
 
     search () {
@@ -475,20 +530,21 @@ export default {
       if (!keyword) {
         return
       }
+      this.searchText = ''
+      this.mobileSearchOpen = false
 
-      const child = this.$refs.child
-      if (this.$route.path === '/search') {
-        this.$router.push({ path: '/search', query: { key: keyword } })
+      if (this.$route.path === '/search' && (this.$route.query.key || '') === keyword) {
+        // 关键词未变化：让搜索页原地刷新结果
+        const child = this.$refs.child
         if (child && typeof child.setKey === 'function') {
           child.setKey(keyword)
           child.getShareList()
           child.getFileList()
         }
-      } else {
-        this.$router.push({ path: '/search', query: { key: keyword } })
+        return
       }
-
-      this.searchText = ''
+      // 关键词变化时由搜索页的路由监听统一触发查询，避免重复请求
+      this.$router.push({ path: '/search', query: { key: keyword } })
     }
   }
 }
@@ -523,6 +579,13 @@ export default {
 
 .app-bar__search {
   width: 100%;
+}
+
+/* 移动端展开式搜索行：输入框占满返回键与搜索键之间的空间 */
+.app-bar__mobile-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 4px;
 }
 
 @media (min-width: 960px) {

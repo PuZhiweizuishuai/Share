@@ -60,11 +60,13 @@ public class LoginAndWhitelistController {
 
     @GetMapping("/api/login/check")
     public ResponseDetails loginCheck(HttpServletRequest request) {
+        // 附带当前 IP 是否在白名单内：前端据此决定未登录访客是否展示上传 / 新建文件夹等写操作入口
+        boolean ipWhitelisted = inMemoryIpCache.getWhitelistIpMap().containsKey(ipUtils.getIpAddr(request));
         User login = (User) request.getSession().getAttribute(WebConstant.LOGIN_USER);
         if (login != null) {
-            return ResponseDetails.ok().put("data", login);
+            return ResponseDetails.ok().put("data", login).put("ipWhitelisted", ipWhitelisted);
         } else {
-            return ResponseDetails.ok(0, "no login!");
+            return ResponseDetails.ok(0, "no login!").put("ipWhitelisted", ipWhitelisted);
         }
     }
 

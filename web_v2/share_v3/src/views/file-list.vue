@@ -71,10 +71,10 @@
         </div>
 
         <div class="drive-topbar__actions">
-          <v-btn variant="tonal" color="primary" prepend-icon="mdi-folder-plus-outline" aria-label="新建文件夹" @click="openFolderCreate">
+          <v-btn v-if="canUpload" variant="tonal" color="primary" prepend-icon="mdi-folder-plus-outline" aria-label="新建文件夹" @click="openFolderCreate">
             <span class="d-none d-sm-inline">新建文件夹</span>
           </v-btn>
-          <v-btn variant="flat" color="primary" prepend-icon="mdi-cloud-upload-outline" :loading="uploading" @click="chooseFiles">
+          <v-btn v-if="canUpload" variant="flat" color="primary" prepend-icon="mdi-cloud-upload-outline" :loading="uploading" @click="chooseFiles">
             上传文件
           </v-btn>
           <v-tooltip text="刷新" location="bottom">
@@ -667,7 +667,7 @@
                   清除筛选条件
                 </v-btn>
               </template>
-              <template v-else>
+              <template v-else-if="canUpload">
                 <div class="d-flex flex-wrap justify-center ga-2">
                   <v-btn variant="flat" color="primary" prepend-icon="mdi-cloud-upload-outline" @click="chooseFiles">
                     上传文件
@@ -1099,6 +1099,8 @@ export default {
     deleting: false,
     // 分享相关（沿用原有实现）
     loggedIn: false,
+    // 当前访问 IP 是否在白名单内（由 /login/check 返回）
+    ipWhitelisted: false,
     showShareBtn: false,
     showShareDialog: false,
     shareItem: {},
@@ -1113,6 +1115,10 @@ export default {
     color: 'success'
   }),
   computed: {
+    // 已登录或白名单 IP 才允许上传 / 新建文件夹等写操作（与后端 SecurityInterceptor 口径一致）
+    canUpload () {
+      return this.loggedIn || this.ipWhitelisted
+    },
     // 按 parentId 分组的文件夹索引，组内按名称自然排序（类似资源管理器）
     sidebarFolderMap () {
       const map = new Map()
@@ -1268,7 +1274,7 @@ export default {
         return '当前类型下没有文件'
       }
       if (this.folderId === 0) {
-        return '还没有上传过文件'
+        return this.canUpload ? '还没有上传过文件' : '暂无可查看的文件'
       }
       return '这个文件夹是空的'
     },
@@ -1278,6 +1284,9 @@ export default {
       }
       if (this.isGlobalScope || this.hasActiveFilter) {
         return '可以清除筛选条件查看全部文件'
+      }
+      if (!this.canUpload) {
+        return '当前为访客浏览模式，登录后即可上传、整理和分享文件'
       }
       return '点击右上角上传文件，或新建文件夹来整理你的文件'
     },
@@ -1342,11 +1351,14 @@ export default {
         ]
       }
       // 空白区域
-      const items = [
-        { key: 'newFolder', title: '新建文件夹', icon: 'mdi-folder-plus-outline' },
-        { key: 'upload', title: '上传文件', icon: 'mdi-cloud-upload-outline' },
-        { key: 'refresh', title: '刷新', icon: 'mdi-refresh' }
-      ]
+      const items = []
+      if (this.canUpload) {
+        items.push(
+          { key: 'newFolder', title: '新建文件夹', icon: 'mdi-folder-plus-outline' },
+          { key: 'upload', title: '上传文件', icon: 'mdi-cloud-upload-outline' }
+        )
+      }
+      items.push({ key: 'refresh', title: '刷新', icon: 'mdi-refresh' })
       if (this.files.length) {
         items.push(
           { divider: true },
@@ -1798,6 +1810,10 @@ export default {
       this.selectedIds = []
     },
     chooseFiles () {
+      if (!this.canUpload) {
+        this.toast('请先登录后再上传文件', 'warning')
+        return
+      }
       if (this.uploading) {
         return
       }
@@ -1815,6 +1831,10 @@ export default {
       this.uploadFiles(files)
     },
     uploadFiles (fileList, folderId = this.folderId) {
+      if (!this.canUpload) {
+        this.toast('请先登录后再上传文件', 'warning')
+        return
+      }
       const form = new FormData()
       fileList.forEach((file) => form.append('files', file))
       form.append('folderId', String(folderId))
@@ -1841,6 +1861,10 @@ export default {
 
     /* -------------------- 文件夹管理 -------------------- */
     openFolderCreate () {
+      if (!this.canUpload) {
+        this.toast('请先登录后再新建文件夹', 'warning')
+        return
+      }
       this.folderDialogMode = 'create'
       this.folderIdTarget = 0
       this.folderName = ''
@@ -2244,6 +2268,7 @@ export default {
     checkLogin () {
       this.httpGet('/login/check', (json) => {
         this.loggedIn = json.status === 200
+        this.ipWhitelisted = json.ipWhitelisted === true
         this.showShareBtn = this.loggedIn
       })
     },
@@ -2602,7 +2627,8 @@ export default {
       return !!types && Array.from(types).includes('Files')
     },
     onDragEnter (event) {
-      if (!this.hasDragFiles(event)) {
+      // 访客（未登录且非白名单 IP）不展示拖拽上传提示层
+      if (!this.canUpload || !this.hasDragFiles(event)) {
         return
       }
       this.dragDepth += 1

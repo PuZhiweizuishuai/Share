@@ -12,9 +12,11 @@
           :color="tagFilterOpen || hasTagFilter ? 'primary' : 'secondary'"
           prepend-icon="mdi-filter-variant"
           :append-icon="tagFilterOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+          aria-label="标签筛选"
           @click="tagFilterOpen = !tagFilterOpen"
         >
-          标签筛选
+          <span class="d-none d-sm-inline">标签筛选</span>
+          <span class="d-sm-none">筛选</span>
           <v-chip
             v-if="activeTagFilterCount"
             size="x-small"
@@ -30,9 +32,10 @@
           variant="tonal"
           color="primary"
           prepend-icon="mdi-tag-multiple-outline"
+          aria-label="管理标签"
           @click="openTagManager"
         >
-          管理标签
+          <span class="d-none d-sm-inline">管理标签</span>
         </v-btn>
         <v-switch
           v-model="auto"
@@ -40,6 +43,7 @@
           density="compact"
           color="primary"
           hide-details
+          class="share-auto-switch"
           @update:model-value="autoUpdate"
         ></v-switch>
         <v-btn
@@ -47,9 +51,10 @@
           color="primary"
           prepend-icon="mdi-refresh"
           :loading="loading"
+          aria-label="刷新"
           @click="refreshAll()"
         >
-          刷新
+          <span class="d-none d-sm-inline">刷新</span>
         </v-btn>
       </template>
     </PageHeader>
@@ -601,6 +606,15 @@ export default {
 </script>
 
 <style scoped>
+/* 顶栏操作区里的自动刷新开关：按内容收缩，与按钮垂直居中对齐 */
+.share-auto-switch {
+  flex: 0 0 auto;
+}
+
+.share-auto-switch :deep(.v-selection-control) {
+  min-height: 34px;
+}
+
 .tag-filter-bar {
   display: flex;
   align-items: center;
