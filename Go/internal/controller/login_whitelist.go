@@ -2,7 +2,8 @@ package controller
 
 import (
 	"io"
-	"net/http"
+	"log"
+	"net"
 	"strings"
 
 	"github.com/gin-contrib/sessions"
@@ -70,9 +71,12 @@ func (l *LoginController) Login(c *gin.Context) {
 	}
 	if login != nil {
 		middleware.MarkAuthSuccess(c, l.AuthLimiter)
+		// 登录成功重生成会话：清空旧会话内容后签发全新 Cookie，
+		// 防止会话固定攻击（旧 Cookie 不含登录态，立即失效）
 		sess := sessions.Default(c)
+		sess.Clear()
+		sess.Options(middleware.SessionOptions(c, l.IsProxy))
 		sess.Set(middleware.SessionLoginUser, login)
-		sess.Options(sessions.Options{Path: "/", HttpOnly: true, MaxAge: 0, SameSite: http.SameSiteLaxMode})
 		_ = sess.Save()
 		c.JSON(200, model.Ok().Put("data", login))
 		return
@@ -93,12 +97,25 @@ func (l *LoginController) Logout(c *gin.Context) {
 func (l *LoginController) AddWhitelist(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	if user == nil {
-		c.JSON(200, model.Ok().Put("data", "no power!"))
+		c.JSON(200, model.OkWithCode(401, "no power!"))
 		return
 	}
-	body, _ := io.ReadAll(c.Request.Body)
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 4096))
+	if err != nil {
+		c.JSON(200, model.OkWithCode(400, "请求格式错误"))
+		return
+	}
 	ip := strings.TrimSpace(strings.ReplaceAll(string(body), "\"", ""))
-	_ = l.IpCache.SaveIp(ip, user.Username)
+	if net.ParseIP(ip) == nil {
+		c.JSON(200, model.OkWithCode(400, "IP 地址格式不正确"))
+		return
+	}
+	if err := l.IpCache.SaveIp(ip, user.Username); err != nil {
+		log.Printf("[ERROR] [AddWhitelist] ip=%s err=%v", ip, err)
+		c.JSON(200, model.OkWithCode(500, "保存白名单失败"))
+		return
+	}
+	log.Printf("[INFO] [AddWhitelist] operator=%s ip=%s", user.Username, ip)
 	c.JSON(200, model.Ok())
 }
 
@@ -109,7 +126,15 @@ func (l *LoginController) DeleteWhitelist(c *gin.Context) {
 		c.JSON(200, model.OkWithCode(400, "请求格式错误"))
 		return
 	}
-	_ = l.IpCache.DeleteIp(ip)
+	if strings.TrimSpace(ip.Ip) == "" {
+		c.JSON(200, model.OkWithCode(400, "IP 地址不能为空"))
+		return
+	}
+	if err := l.IpCache.DeleteIp(ip); err != nil {
+		log.Printf("[ERROR] [DeleteWhitelist] ip=%s err=%v", ip.Ip, err)
+		c.JSON(200, model.OkWithCode(500, "删除白名单失败"))
+		return
+	}
 	c.JSON(200, model.Ok())
 }
 

@@ -24,6 +24,9 @@ const (
 	migrationFileManagerV2 = "20261223_01_file_manager_v2"
 	migrationShareTagsV3   = "20261224_01_share_tags"
 	migrationMultiUserV4   = "20261224_02_multiuser"
+	migrationFolderTagsV5  = "20261226_01_folder_tags"
+	migrationSecurityV6    = "20261226_02_security_hardening"
+	migrationClosureV7     = "20261226_03_folder_closure"
 )
 
 type migration struct {
@@ -49,6 +52,21 @@ var migrations = []migration{
 		Description: "多用户体系：用户表增加角色字段并提升管理员，标签表增加所有者与私有标记，调整标签索引",
 		Apply:       applyMultiUserV4,
 	},
+	{
+		Version:     migrationFolderTagsV5,
+		Description: "文件夹标签：新增文件夹-标签关联表，文件夹标签（含私有）对内部全部文件生效",
+		Apply:       applyFolderTagsV5,
+	},
+	{
+		Version:     migrationSecurityV6,
+		Description: "会话安全：user_table 增加 session_version 字段，改密后旧会话全部失效",
+		Apply:       applySecurityV6,
+	},
+	{
+		Version:     migrationClosureV7,
+		Description: "性能优化：新增文件夹祖先闭包表并回填，私有继承查询改为索引 JOIN",
+		Apply:       applyFolderClosureV7,
+	},
 }
 
 // baselineModels 全新数据库需要创建的完整表结构
@@ -61,6 +79,8 @@ func baselineModels() []interface{} {
 		&model.FileTag{},
 		&model.FileMessage{},
 		&model.FileTagRel{},
+		&model.FolderTagRel{},
+		&model.FolderClosure{},
 		&model.ShareTag{},
 		&model.ShareTagRel{},
 		&model.DiskMessage{},
@@ -385,4 +405,85 @@ func dropIndexSQL(db *gorm.DB, driver, table, index string) error {
 		return db.Exec("ALTER TABLE " + table + " DROP INDEX " + index).Error
 	}
 	return db.Exec("DROP INDEX IF EXISTS " + index).Error
+}
+
+// applyFolderTagsV5 执行文件夹标签迁移：创建文件夹-标签关联表、补齐索引并清理孤儿关联（可重复执行）
+func applyFolderTagsV5(db *gorm.DB, driver string) error {
+	// 1. 新增文件夹-标签关联表（已存在则跳过）
+	if !db.Migrator().HasTable(&model.FolderTagRel{}) {
+		if err := db.Migrator().CreateTable(&model.FolderTagRel{}); err != nil {
+			return fmt.Errorf("创建表 %T 失败: %w", &model.FolderTagRel{}, err)
+		}
+	}
+
+	// 2. 补齐索引（已存在则跳过）
+	for _, name := range []string{"idx_folder_tag_rel_folder", "idx_folder_tag_rel_tag", "uniq_folder_tag_rel"} {
+		if db.Migrator().HasIndex(&model.FolderTagRel{}, name) {
+			continue
+		}
+		if err := db.Migrator().CreateIndex(&model.FolderTagRel{}, name); err != nil {
+			return fmt.Errorf("创建索引 %s 失败: %w", name, err)
+		}
+	}
+
+	// 3. 清理孤儿关联：文件夹或标签已被删除的关联记录
+	return db.Exec(`DELETE FROM folder_tag_rel_table
+		WHERE NOT EXISTS (SELECT 1 FROM file_folder_table f WHERE f.id = folder_tag_rel_table.folder_id)
+		   OR NOT EXISTS (SELECT 1 FROM file_tag_table t WHERE t.id = folder_tag_rel_table.tag_id)`).Error
+}
+
+// applySecurityV6 会话安全加固：user_table 增加 session_version 字段（可重复执行）
+func applySecurityV6(db *gorm.DB, driver string) error {
+	if !db.Migrator().HasColumn(&model.User{}, "session_version") {
+		colType := "INTEGER NOT NULL DEFAULT 0"
+		if driver == "mysql" {
+			colType = "BIGINT NOT NULL DEFAULT 0"
+		}
+		if err := db.Exec("ALTER TABLE user_table ADD COLUMN session_version " + colType).Error; err != nil {
+			return fmt.Errorf("为 user_table 增加 session_version 字段失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// folderAncestorsBackfillSQL 一次性递归展开全部文件夹祖先对（含自身），仅用于闭包表回填/重建，
+// 日常查询不再使用递归 CTE。UNION 去重防止异常环形数据导致无限递归。
+const folderAncestorsBackfillSQL = `WITH RECURSIVE folder_anc(folder_id, ancestor_id) AS (
+	SELECT id, id FROM file_folder_table
+	UNION
+	SELECT fa.folder_id, f.parent_id
+	FROM folder_anc fa
+	JOIN file_folder_table f ON f.id = fa.ancestor_id
+	WHERE f.parent_id <> 0
+)`
+
+// RebuildFolderClosure 全量重建文件夹祖先闭包表。
+// 迁移回填与数据导入后调用；导入场景必须与导入处于同一事务，保证闭包与文件夹数据一致。
+func RebuildFolderClosure(tx *gorm.DB) error {
+	if err := tx.Exec("DELETE FROM folder_closure_table").Error; err != nil {
+		return err
+	}
+	var pairs []model.FolderClosure
+	if err := tx.Raw(folderAncestorsBackfillSQL + ` SELECT folder_id, ancestor_id FROM folder_anc`).Scan(&pairs).Error; err != nil {
+		return err
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	return tx.CreateInBatches(&pairs, 500).Error
+}
+
+// applyFolderClosureV7 创建文件夹祖先闭包表并全量回填（可重复执行）
+func applyFolderClosureV7(db *gorm.DB, driver string) error {
+	if !db.Migrator().HasTable(&model.FolderClosure{}) {
+		if err := db.Migrator().CreateTable(&model.FolderClosure{}); err != nil {
+			return fmt.Errorf("创建表 %T 失败: %w", &model.FolderClosure{}, err)
+		}
+	}
+	if !db.Migrator().HasIndex(&model.FolderClosure{}, "idx_folder_closure_ancestor") {
+		if err := db.Migrator().CreateIndex(&model.FolderClosure{}, "idx_folder_closure_ancestor"); err != nil {
+			return fmt.Errorf("创建索引 idx_folder_closure_ancestor 失败: %w", err)
+		}
+	}
+	return RebuildFolderClosure(db)
 }

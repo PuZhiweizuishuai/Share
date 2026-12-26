@@ -5,8 +5,9 @@ import (
 	"strings"
 
 	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/memstore"
+	"github.com/gin-contrib/sessions/cookie"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 	"io/fs"
 
 	"share-go/internal/assets"
@@ -21,6 +22,7 @@ import (
 
 // Deps 路由依赖，由 main.go 装配后传入
 type Deps struct {
+	DB            *gorm.DB
 	Config        *config.Config
 	IpCache       *cache.IpCache
 	TagCache      *cache.TagCache
@@ -45,19 +47,21 @@ type Deps struct {
 // New 构建 gin 引擎，注册全部路由与中间件，对齐 Spring WebConfig 拦截器与各 Controller
 func New(d *Deps) *gin.Engine {
 	r := gin.New()
-	// 全局中间件：panic 恢复 + X-Frame-Options + session
+	// 全局中间件：panic 恢复 + 安全响应头 + session
 	r.Use(middleware.Recovery())
 	r.Use(middleware.Header())
 
-	store := memstore.NewStore([]byte(utils.NewUUID()))
-	store.Options(sessions.Options{Path: "/", HttpOnly: true, MaxAge: 0, SameSite: http.SameSiteLaxMode})
+	// 会话存储：加密签名 Cookie（无服务端状态，避免内存会话无限增长）。
+	// 双密钥：第一个用于 HMAC 签名，第二个用于 AES 加密，会话内容对客户端不可读。
+	// 密钥每次启动随机，重启后旧会话失效；会话有效期 7 天，改密通过 SessionVersion 全局失效。
+	store := cookie.NewStore([]byte(utils.NewUUID()), []byte(utils.NewUUID()))
+	store.Options(sessions.Options{Path: "/", HttpOnly: true, MaxAge: 7 * 24 * 3600, SameSite: http.SameSiteLaxMode})
 	r.Use(sessions.Sessions(d.Config.Session.CookieName, store))
 	// 全局刷新登录态：会话用户每次从数据库校验（账号删除、角色变更立即生效）
 	r.Use(middleware.AuthContext(d.UserService.DB))
 	r.Use(middleware.Csrf())
 
 	// 构造控制器
-	testCtrl := &controller.TestController{}
 	loginCtrl := &controller.LoginController{
 		IpCache:       d.IpCache,
 		UserService:   d.UserService,
@@ -77,7 +81,7 @@ func New(d *Deps) *gin.Engine {
 	fileTagCtrl := &controller.FileTagController{Service: d.FileTagService}
 	shareTagCtrl := &controller.ShareTagController{Service: d.ShareTagService}
 	viewCtrl := &controller.ViewCountController{Service: d.ViewCountSvc}
-	moveCtrl := &controller.MoveController{DB: nil, MoveService: d.MoveService}
+	moveCtrl := &controller.MoveController{DB: d.DB, MoveService: d.MoveService}
 	pubShareCtrl := &controller.PublicShareController{Service: d.PublicShareSvc, IsProxy: d.IsProxy}
 	aiCtrl := &controller.AiController{
 		Cache:     d.AiConfigCache,
@@ -85,15 +89,15 @@ func New(d *Deps) *gin.Engine {
 		IsProxy:   d.IsProxy,
 	}
 
+	// 登录 / 注册 / 改密共用基于 IP 的失败限流：失败次数超限后该 IP 被禁止访问这些接口 1 小时
+	authLimit := middleware.AuthRateLimit(d.AuthLimiter, d.IsProxy)
+
 	// ===== 公开接口（不经过 SecurityInterceptor）=====
 	// 对齐 Spring excludePathPatterns: /api/login, /api/ip, /api/upload/disk,
 	// /api/upload/file/**, /api/public/**, /api/login/check, /api/ai/config, /api/ai/check
 	pub := r.Group("/api")
 	{
-		pub.GET("/test", testCtrl.Name)
 		pub.GET("/ip", loginCtrl.GetIp)
-		// 登录与注册共用基于 IP 的失败限流：失败 3 次后该 IP 被禁止访问这两个接口 1 小时
-		authLimit := middleware.AuthRateLimit(d.AuthLimiter, d.IsProxy)
 		pub.GET("/login/check", loginCtrl.LoginCheck)
 		pub.POST("/login", authLimit, loginCtrl.Login)
 		pub.POST("/logout", loginCtrl.Logout)
@@ -129,7 +133,6 @@ func New(d *Deps) *gin.Engine {
 		sec.GET("/share/list", shareCtrl.List)
 		sec.POST("/share/save", shareCtrl.Save)
 		sec.POST("/share/delete", shareCtrl.Delete)
-		sec.POST("/share/update", shareCtrl.Update)
 		// 文本分享标签（查询标签允许白名单访客用于筛选，管理操作必须登录）
 		sec.GET("/share/tags", shareTagCtrl.List)
 		shareTagWrite := sec.Group("", middleware.Login())
@@ -163,6 +166,8 @@ func New(d *Deps) *gin.Engine {
 			tagWrite.POST("/file/tags/update", fileTagCtrl.Update)
 			tagWrite.DELETE("/file/tags/delete", fileTagCtrl.Delete)
 			tagWrite.POST("/file/tags/apply", fileTagCtrl.Apply)
+			// 文件夹标签：与文件标签共用标签库，文件夹标签对内部全部文件生效
+			tagWrite.POST("/folder/tags/apply", fileTagCtrl.ApplyFolders)
 		}
 
 		sec.GET("/tag/list", tagCtrl.GetTagList)
@@ -171,7 +176,8 @@ func New(d *Deps) *gin.Engine {
 		// ===== 登录用户自有接口（普通用户与管理员均可用）=====
 		userGroup := sec.Group("/user", middleware.Login())
 		{
-			userGroup.POST("/change/password", userCtrl.ChangePassword)
+			// 改密需校验旧密码：与登录/注册共用 IP 失败限流，防止持会话者暴力猜测旧密码
+			userGroup.POST("/change/password", authLimit, userCtrl.ChangePassword)
 		}
 
 		// ===== 已共享管理接口（必须登录）=====

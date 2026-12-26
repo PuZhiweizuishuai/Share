@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/gob"
 	"errors"
 	"flag"
@@ -8,7 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -158,6 +161,7 @@ func main() {
 
 	// 10. 装配路由并启动服务
 	deps := &router.Deps{
+		DB:              db,
 		Config:          cfg,
 		IpCache:         ipCache,
 		TagCache:        tagCache,
@@ -181,9 +185,31 @@ func main() {
 
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
 	log.Printf("Share Go 后端启动，监听 %s，数据库驱动 %s", addr, cfg.Database.Driver)
-	if err := r.Run(addr); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("服务启动失败: %v", err)
+	srv := &http.Server{
+		Addr:    addr,
+		Handler: r,
+		// 防 Slowloris：限制请求头读取与空闲连接时间。
+		// ReadTimeout/WriteTimeout 保持 0：大文件上传/下载可能持续较长时间，不能整体限时。
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("服务启动失败: %v", err)
+		}
+	}()
+
+	// 优雅退出：收到中断信号后停止接收新请求，等待存量请求处理完成（最多 30 秒）
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	log.Println("收到退出信号，正在优雅关闭服务...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("关闭服务超时或失败: %v", err)
+	}
+	log.Println("服务已退出")
 }
 
 // initAdminUser 初始化管理员账号，对齐 Spring WebConfig.dataLoader 中 admin 创建逻辑
@@ -372,10 +398,11 @@ func runResetPassword() {
 	} else if err != nil {
 		log.Fatalf("查询管理员账号失败: %v", err)
 	} else {
-		// 存在则重置用户名与密码为初始状态，并确保管理员角色
+		// 存在则重置用户名与密码为初始状态，并确保管理员角色；递增会话版本使旧会话全部失效
 		admin.Username = "admin"
 		admin.Password = utils.Encode("123456")
 		admin.Role = model.UserRoleAdmin
+		admin.SessionVersion++
 		if err := db.Save(&admin).Error; err != nil {
 			log.Fatalf("重置管理员密码失败: %v", err)
 		}

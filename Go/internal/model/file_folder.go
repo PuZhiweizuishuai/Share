@@ -13,6 +13,9 @@ type FileFolder struct {
 	FileCount   int64 `gorm:"-" json:"fileCount"`
 	FolderCount int64 `gorm:"-" json:"folderCount"`
 	TotalSize   int64 `gorm:"-" json:"totalSize"`
+
+	// Tags 文件夹的有效标签（自身 + 祖先继承，继承项带 inherited 标记），查询时动态填充
+	Tags []FileTag `gorm:"-" json:"tags"`
 }
 
 func (FileFolder) TableName() string { return "file_folder_table" }

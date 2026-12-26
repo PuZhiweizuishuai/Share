@@ -37,6 +37,12 @@ type tagApplyReq struct {
 	Mode    string  `json:"mode"`
 }
 
+type folderTagApplyReq struct {
+	FolderIDs []int64 `json:"folderIds"`
+	TagIDs    []int64 `json:"tagIds"`
+	Mode      string  `json:"mode"`
+}
+
 // List GET /api/file/tags
 func (t *FileTagController) List(c *gin.Context) {
 	tags, err := t.Service.List(middleware.CurrentUser(c))
@@ -101,6 +107,23 @@ func (t *FileTagController) Apply(c *gin.Context) {
 		return
 	}
 	affected, err := t.Service.Apply(req.FileIDs, req.TagIDs, req.Mode, middleware.CurrentUser(c))
+	if err != nil {
+		c.JSON(200, model.OkWithCode(400, err.Error()))
+		return
+	}
+	c.JSON(200, model.Ok().Put("data", gin.H{"affected": affected}))
+}
+
+// ApplyFolders POST /api/folder/tags/apply
+// 为文件夹批量追加(add) / 移除(remove) / 替换(replace)标签；
+// 文件夹标签对内部全部子文件夹与文件生效，私有标签使整个文件夹内容仅所有者可见
+func (t *FileTagController) ApplyFolders(c *gin.Context) {
+	var req folderTagApplyReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(200, model.OkWithCode(400, "请求参数格式错误"))
+		return
+	}
+	affected, err := t.Service.ApplyFolders(req.FolderIDs, req.TagIDs, req.Mode, middleware.CurrentUser(c))
 	if err != nil {
 		c.JSON(200, model.OkWithCode(400, err.Error()))
 		return

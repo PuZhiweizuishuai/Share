@@ -84,8 +84,3 @@ func (s *ShareController) Delete(c *gin.Context) {
 	}
 	c.JSON(200, model.OkStatus(s.ShareService.Delete(&sh, middleware.CurrentUser(c))))
 }
-
-// Update POST /api/share/update （待完成，空实现）
-func (s *ShareController) Update(c *gin.Context) {
-	c.JSON(200, model.Ok())
-}

@@ -57,7 +57,7 @@ func (f *FolderController) List(c *gin.Context) {
 // Tree GET /api/folder/tree
 // 返回全部文件夹的扁平列表（带深度与路径），用于移动目标选择
 func (f *FolderController) Tree(c *gin.Context) {
-	list, err := f.Service.AllFoldersFlat()
+	list, err := f.Service.AllFoldersFlat(middleware.CurrentUser(c))
 	if err != nil {
 		log.Printf("[ERROR] [FolderTree] err=%v", err)
 		c.JSON(200, model.OkWithCode(500, "获取文件夹列表失败"))
@@ -73,7 +73,7 @@ func (f *FolderController) Create(c *gin.Context) {
 		c.JSON(200, model.OkWithCode(400, "请求参数格式错误"))
 		return
 	}
-	folder, err := f.Service.Create(req.ParentID, req.Name)
+	folder, err := f.Service.Create(req.ParentID, req.Name, middleware.CurrentUser(c))
 	if err != nil {
 		c.JSON(200, model.OkWithCode(400, err.Error()))
 		return
@@ -88,7 +88,7 @@ func (f *FolderController) Rename(c *gin.Context) {
 		c.JSON(200, model.OkWithCode(400, "请求参数格式错误"))
 		return
 	}
-	folder, err := f.Service.Rename(req.ID, req.Name)
+	folder, err := f.Service.Rename(req.ID, req.Name, middleware.CurrentUser(c))
 	if err != nil {
 		c.JSON(200, model.OkWithCode(400, err.Error()))
 		return
@@ -103,7 +103,7 @@ func (f *FolderController) Move(c *gin.Context) {
 		c.JSON(200, model.OkWithCode(400, "请求参数格式错误"))
 		return
 	}
-	folder, err := f.Service.Move(req.ID, req.ParentID)
+	folder, err := f.Service.Move(req.ID, req.ParentID, middleware.CurrentUser(c))
 	if err != nil {
 		c.JSON(200, model.OkWithCode(400, err.Error()))
 		return

@@ -100,6 +100,8 @@ type MoveAllData struct {
 	// v3 文本分享标签新增表，旧版导出包不含这些字段，导入时自动跳过
 	ShareTags    []ShareTag    `json:"shareTags,omitempty"`
 	ShareTagRels []ShareTagRel `json:"shareTagRels,omitempty"`
+	// v4 文件夹标签新增表，旧版导出包不含该字段，导入时自动跳过
+	FolderTagRels []FolderTagRel `json:"folderTagRels,omitempty"`
 }
 
 // FileItem 文件列表响应项：在既有 FileMessage 字段基础上附带标签与所在文件夹名

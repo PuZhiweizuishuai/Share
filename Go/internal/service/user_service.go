@@ -11,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"share-go/internal/middleware"
 	"share-go/internal/model"
 	"share-go/internal/utils"
 )
@@ -26,6 +27,10 @@ const (
 )
 
 var emailPattern = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$`)
+
+// dummyPasswordHash 用于用户不存在时执行一次等价的 bcrypt 校验，
+// 均衡「用户不存在」与「密码错误」的响应耗时，避免时序侧信道枚举账号。
+var dummyPasswordHash = utils.Encode("share-timing-equalizer")
 
 // UserService 用户与认证相关业务：登录、注册、用户管理、注册开关
 type UserService struct {
@@ -99,6 +104,8 @@ func (s *UserService) Login(u *model.User) (*model.User, error) {
 		return nil, err
 	}
 	if sys == nil {
+		// 用户不存在也执行一次 bcrypt，保持与密码错误一致的耗时
+		utils.JudgePassword(u.Password, dummyPasswordHash)
 		return nil, nil
 	}
 	if !utils.JudgePassword(u.Password, sys.Password) {
@@ -324,14 +331,19 @@ func (s *UserService) UpdateUserByAdmin(id int64, email, role, newPassword strin
 			return nil, err
 		}
 		user.Password = utils.Encode(newPassword)
+		// 重置密码后该用户全部旧会话失效
+		user.SessionVersion++
 	}
 	if err := s.DB.Save(user).Error; err != nil {
 		return nil, err
 	}
+	middleware.InvalidateUserCache(user.ID)
 	return sanitizeUser(user), nil
 }
 
-// DeleteUser 管理员删除账号（不能删除自己，且至少保留一个管理员）
+// DeleteUser 管理员删除账号（不能删除自己，且至少保留一个管理员）。
+// 同事务内移交该用户的数据：标签所有权转给操作管理员（保留私有可见性语义），
+// 其创建的公开分享（文本/文件）全部取消，避免遗留无主分享与孤儿数据。
 func (s *UserService) DeleteUser(id, operatorID int64) error {
 	if id == operatorID {
 		return fmt.Errorf("不能删除当前登录的账号")
@@ -352,7 +364,37 @@ func (s *UserService) DeleteUser(id, operatorID int64) error {
 			return fmt.Errorf("至少需要保留一个管理员账号")
 		}
 	}
-	return s.DB.Delete(&model.User{}, id).Error
+	err = s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.FileTag{}).Where("owner_id = ?", id).
+			Update("owner_id", operatorID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.ShareTag{}).Where("owner_id = ?", id).
+			Update("owner_id", operatorID).Error; err != nil {
+			return err
+		}
+		cancelShare := map[string]interface{}{
+			"public_user":                 false,
+			"url":                         "",
+			"have_user_see_key":           false,
+			"user_see_key":                "",
+			"create_public_share_user_id": operatorID,
+		}
+		if err := tx.Model(&model.Share{}).Where("create_public_share_user_id = ?", id).
+			Updates(cancelShare).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.FileMessage{}).Where("create_public_share_user_id = ?", id).
+			Updates(cancelShare).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.User{}, id).Error
+	})
+	if err != nil {
+		return err
+	}
+	middleware.InvalidateUserCache(id)
+	return nil
 }
 
 // ChangePassword 修改当前登录用户的密码（可选修改用户名），需校验旧密码
@@ -389,11 +431,15 @@ func (s *UserService) ChangePassword(userID int64, oldPassword, newPassword, new
 		sys.Username = validName
 	}
 	sys.Password = utils.Encode(newPassword)
+	// 修改密码后该用户全部旧会话失效（当前会话由控制器另行清理）
+	sys.SessionVersion++
 	if err := s.DB.Model(sys).Updates(map[string]interface{}{
-		"username": sys.Username,
-		"password": sys.Password,
+		"username":        sys.Username,
+		"password":        sys.Password,
+		"session_version": sys.SessionVersion,
 	}).Error; err != nil {
 		return nil, err
 	}
+	middleware.InvalidateUserCache(userID)
 	return sanitizeUser(sys), nil
 }

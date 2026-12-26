@@ -57,14 +57,22 @@ func NewFilename(original string) string {
 	return strings.ReplaceAll(uuid.New().String(), "-", "") + GetFileSuffix(original)
 }
 
-// GetFileSuffix 取最后一个 . 及之后的小写后缀，无则空，对齐 FilePathUtils.getFileSuffix()
+// GetFileSuffix 取最后一个 . 及之后的小写后缀，无则空。
+// 安全净化：仅接受 1-16 位纯字母数字后缀；含路径分隔符、冒号（Windows ADS）、
+// 空白等异常字符的后缀整体丢弃，避免生成异常存储路径。
 func GetFileSuffix(filename string) string {
 	idx := strings.LastIndex(filename, ".")
 	if idx <= 0 {
 		return ""
 	}
-	return strings.ToLower(filename[idx:])
+	suffix := strings.ToLower(filename[idx:])
+	if !safeSuffixPattern.MatchString(suffix) {
+		return ""
+	}
+	return suffix
 }
+
+var safeSuffixPattern = regexp.MustCompile(`^\.[a-z0-9]{1,16}$`)
 
 // OsPath 将 / 分隔的相对路径转为操作系统路径，用于实际磁盘读写
 func OsPath(p string) string {

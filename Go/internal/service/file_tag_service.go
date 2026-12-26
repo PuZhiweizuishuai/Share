@@ -73,7 +73,7 @@ func tagNameConflict(db *gorm.DB, table string, name string, excludeID int64, pr
 	return cnt > 0, nil
 }
 
-// List 返回当前用户可见的文件标签及可见文件数量
+// List 返回当前用户可见的文件标签、可见文件数量（含文件夹标签继承的文件）与直接关联的文件夹数
 func (s *FileTagService) List(viewer *model.User) ([]model.FileTag, error) {
 	tags := make([]model.FileTag, 0)
 	q := s.DB.Model(&model.FileTag{}).Order("id ASC")
@@ -86,19 +86,33 @@ func (s *FileTagService) List(viewer *model.User) ([]model.FileTag, error) {
 		Cnt   int64
 	}
 	rows := make([]countRow, 0)
-	cq := s.DB.Table("file_tag_rel_table AS r").
-		Select("r.tag_id AS tag_id, COUNT(*) AS cnt").
-		Joins("JOIN file_table f ON f.id = r.file_id")
+	cq := s.DB.Table(fileEffectiveTagPairsSQL + " AS er").
+		Select("er.tag_id AS tag_id, COUNT(*) AS cnt").
+		Joins("JOIN file_table f ON f.id = er.file_id")
 	cq = applyFileVisibility(cq, "f", viewer)
-	if err := cq.Group("r.tag_id").Scan(&rows).Error; err != nil {
+	if err := cq.Group("er.tag_id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	counts := make(map[int64]int64, len(rows))
 	for _, r := range rows {
 		counts[r.TagID] = r.Cnt
 	}
+	// 直接打上标签的可见文件夹数
+	frows := make([]countRow, 0)
+	fq := s.DB.Table("folder_tag_rel_table AS r").
+		Select("r.tag_id AS tag_id, COUNT(*) AS cnt").
+		Joins("JOIN file_folder_table fo ON fo.id = r.folder_id")
+	fq = applyFolderVisibility(fq, "fo", viewer)
+	if err := fq.Group("r.tag_id").Scan(&frows).Error; err != nil {
+		return nil, err
+	}
+	folderCounts := make(map[int64]int64, len(frows))
+	for _, r := range frows {
+		folderCounts[r.TagID] = r.Cnt
+	}
 	for i := range tags {
 		tags[i].FileCount = counts[tags[i].ID]
+		tags[i].FolderCount = folderCounts[tags[i].ID]
 	}
 	return tags, nil
 }
@@ -181,7 +195,7 @@ func (s *FileTagService) Update(id int64, name, color string, viewer *model.User
 	return &tag, nil
 }
 
-// Delete 删除标签并解除其与全部文件的关联（需登录）
+// Delete 删除标签并解除其与全部文件、文件夹的关联（需登录）
 func (s *FileTagService) Delete(id int64, viewer *model.User) error {
 	if viewer == nil {
 		return fmt.Errorf("请先登录后再管理标签")
@@ -198,6 +212,9 @@ func (s *FileTagService) Delete(id int64, viewer *model.User) error {
 	}
 	return s.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("tag_id = ?", id).Delete(&model.FileTagRel{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tag_id = ?", id).Delete(&model.FolderTagRel{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.FileTag{}, id).Error
@@ -268,6 +285,84 @@ func (s *FileTagService) Apply(fileIDs, tagIDs []int64, mode string, viewer *mod
 	return len(fileIDs), nil
 }
 
+// ApplyFolders 批量调整文件夹标签。mode 语义与 Apply 一致（add / remove / replace）。
+// 文件夹标签会沿祖先链被内部全部子文件夹与文件继承：私有标签使整个文件夹内容仅所有者可见。
+// replace 仅替换文件夹自身的标签，不影响从上级文件夹继承的标签。
+// 仅允许登录用户操作当前用户可见的文件夹与标签，返回受影响的文件夹数量。
+func (s *FileTagService) ApplyFolders(folderIDs, tagIDs []int64, mode string, viewer *model.User) (int, error) {
+	if viewer == nil {
+		return 0, fmt.Errorf("请先登录后再管理标签")
+	}
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode != "add" && mode != "remove" && mode != "replace" {
+		return 0, fmt.Errorf("不支持的标签操作类型")
+	}
+	folderIDs = dedupPositiveIDs(folderIDs)
+	tagIDs = dedupPositiveIDs(tagIDs)
+	if len(folderIDs) == 0 {
+		return 0, fmt.Errorf("请选择要操作的文件夹")
+	}
+	if (mode == "add" || mode == "remove") && len(tagIDs) == 0 {
+		return 0, fmt.Errorf("请选择标签")
+	}
+	if len(folderIDs)*max(1, len(tagIDs)) > maxTagBatchPairs {
+		return 0, fmt.Errorf("单次批量操作数量过大，请分批操作")
+	}
+
+	if err := s.ensureFoldersVisible(folderIDs, viewer); err != nil {
+		return 0, err
+	}
+	if len(tagIDs) > 0 {
+		if err := s.ensureTagsAssignable(tagIDs, viewer); err != nil {
+			return 0, err
+		}
+	}
+
+	now := utils.NowMillis()
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		switch mode {
+		case "replace":
+			for _, chunk := range chunkInt64(folderIDs, 400) {
+				if err := tx.Where("folder_id IN ?", chunk).Delete(&model.FolderTagRel{}).Error; err != nil {
+					return err
+				}
+			}
+			return insertFolderTagRels(tx, folderIDs, tagIDs, now)
+		case "add":
+			return insertFolderTagRels(tx, folderIDs, tagIDs, now)
+		case "remove":
+			for _, chunk := range chunkInt64(folderIDs, 400) {
+				if err := tx.Where("folder_id IN ? AND tag_id IN ?", chunk, tagIDs).
+					Delete(&model.FolderTagRel{}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(folderIDs), nil
+}
+
+func (s *FileTagService) ensureFoldersVisible(ids []int64, viewer *model.User) error {
+	var found []int64
+	for _, chunk := range chunkInt64(ids, 400) {
+		var part []int64
+		q := s.DB.Model(&model.FileFolder{}).Where("id IN ?", chunk)
+		q = applyFolderVisibility(q, "file_folder_table", viewer)
+		if err := q.Pluck("id", &part).Error; err != nil {
+			return err
+		}
+		found = append(found, part...)
+	}
+	if len(found) != len(ids) {
+		return fmt.Errorf("部分文件夹不存在或无权操作")
+	}
+	return nil
+}
+
 func (s *FileTagService) ensureFilesVisible(ids []int64, viewer *model.User) error {
 	var found []int64
 	for _, chunk := range chunkInt64(ids, 400) {
@@ -320,6 +415,34 @@ func insertTagRels(tx *gorm.DB, fileIDs, tagIDs []int64, now int64) error {
 	for _, fid := range fileIDs {
 		for _, tid := range tagIDs {
 			batch = append(batch, model.FileTagRel{FileID: fid, TagID: tid, CreateTime: now})
+			if len(batch) >= 200 {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return flush()
+}
+
+func insertFolderTagRels(tx *gorm.DB, folderIDs, tagIDs []int64, now int64) error {
+	if len(tagIDs) == 0 {
+		return nil
+	}
+	batch := make([]model.FolderTagRel, 0, min(len(folderIDs)*len(tagIDs), 200))
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
+			return err
+		}
+		batch = batch[:0]
+		return nil
+	}
+	for _, fid := range folderIDs {
+		for _, tid := range tagIDs {
+			batch = append(batch, model.FolderTagRel{FolderID: fid, TagID: tid, CreateTime: now})
 			if len(batch) >= 200 {
 				if err := flush(); err != nil {
 					return err

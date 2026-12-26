@@ -150,7 +150,8 @@ func applyTypeFilter(q *gorm.DB, fileType string) *gorm.DB {
 	return q.Where("("+cond+")", args...)
 }
 
-// applyFileFilters 为列表/搜索构造统一的 WHERE 条件
+// applyFileFilters 为列表/搜索构造统一的 WHERE 条件。
+// 标签相关筛选均基于文件有效标签（自身标签 ∪ 祖先文件夹继承标签），文件夹标签对内部文件同样生效。
 func applyFileFilters(q *gorm.DB, fq *FileQuery) *gorm.DB {
 	q = applyFileVisibility(q, "file_table", fq.Viewer)
 	if fq.FolderID != nil {
@@ -164,8 +165,8 @@ func applyFileFilters(q *gorm.DB, fq *FileQuery) *gorm.DB {
 		q = q.Where(`(
 			COALESCE(file_table.upload_filename, '') LIKE ? ESCAPE '/'
 			OR file_table.id IN (
-				SELECT r.file_id FROM file_tag_rel_table r
-				JOIN file_tag_table t ON t.id = r.tag_id
+				SELECT er.file_id FROM `+fileEffectiveTagPairsSQL+` er
+				JOIN file_tag_table t ON t.id = er.tag_id
 				WHERE t.name LIKE ? ESCAPE '/' AND `+tagCond+`
 			)
 		)`, args...)
@@ -176,15 +177,15 @@ func applyFileFilters(q *gorm.DB, fq *FileQuery) *gorm.DB {
 		args = append(args, tagArgs...)
 		args = append(args, len(fq.TagIDs))
 		q = q.Where(`file_table.id IN (
-			SELECT r.file_id FROM file_tag_rel_table r
-			JOIN file_tag_table t ON t.id = r.tag_id
-			WHERE r.tag_id IN ? AND `+tagCond+`
-			GROUP BY r.file_id
-			HAVING COUNT(DISTINCT r.tag_id) = ?
+			SELECT er.file_id FROM `+fileEffectiveTagPairsSQL+` er
+			JOIN file_tag_table t ON t.id = er.tag_id
+			WHERE er.tag_id IN ? AND `+tagCond+`
+			GROUP BY er.file_id
+			HAVING COUNT(DISTINCT er.tag_id) = ?
 		)`, args...)
 	}
 	if fq.Untagged {
-		q = q.Where("NOT EXISTS (SELECT 1 FROM file_tag_rel_table r WHERE r.file_id = file_table.id)")
+		q = q.Where("file_table.id NOT IN (SELECT er.file_id FROM " + fileEffectiveTagPairsSQL + " er)")
 	}
 	if fq.Type != "" {
 		q = applyTypeFilter(q, fq.Type)
@@ -260,7 +261,7 @@ func (s *FileService) attachFileMeta(items []model.FileItem, viewer *model.User)
 		}
 	}
 
-	// 1. 标签关联
+	// 1. 标签关联：直接标签 + 祖先文件夹继承标签（继承项带 inherited 标记）
 	tagMap := make(map[int64]model.FileTag)
 	if len(fileIDs) > 0 {
 		type relRow struct {
@@ -268,8 +269,18 @@ func (s *FileService) attachFileMeta(items []model.FileItem, viewer *model.User)
 			TagID  int64
 		}
 		relByFile := make(map[int64][]int64)
+		inheritedByFile := make(map[int64][]int64)
 		allTagIDs := make([]int64, 0)
 		tagSeen := make(map[int64]bool)
+		collect := func(rels []relRow, target map[int64][]int64) {
+			for _, r := range rels {
+				target[r.FileID] = append(target[r.FileID], r.TagID)
+				if !tagSeen[r.TagID] {
+					tagSeen[r.TagID] = true
+					allTagIDs = append(allTagIDs, r.TagID)
+				}
+			}
+		}
 		for _, chunk := range chunkInt64(fileIDs, 400) {
 			var rels []relRow
 			if err := s.DB.Table("file_tag_rel_table").
@@ -279,13 +290,19 @@ func (s *FileService) attachFileMeta(items []model.FileItem, viewer *model.User)
 				Scan(&rels).Error; err != nil {
 				return err
 			}
-			for _, r := range rels {
-				relByFile[r.FileID] = append(relByFile[r.FileID], r.TagID)
-				if !tagSeen[r.TagID] {
-					tagSeen[r.TagID] = true
-					allTagIDs = append(allTagIDs, r.TagID)
-				}
+			collect(rels, relByFile)
+
+			var inherited []relRow
+			if err := s.DB.Table("file_table AS f").
+				Select("f.id AS file_id, fr.tag_id AS tag_id").
+				Joins("JOIN folder_closure_table fa ON fa.folder_id = f.folder_id").
+				Joins("JOIN folder_tag_rel_table fr ON fr.folder_id = fa.ancestor_id").
+				Where("f.id IN ?", chunk).
+				Order("fr.tag_id ASC").
+				Scan(&inherited).Error; err != nil {
+				return err
 			}
+			collect(inherited, inheritedByFile)
 		}
 		if len(allTagIDs) > 0 {
 			var tags []model.FileTag
@@ -302,9 +319,17 @@ func (s *FileService) attachFileMeta(items []model.FileItem, viewer *model.User)
 			if items[i].ID == nil {
 				continue
 			}
-			ids := relByFile[*items[i].ID]
-			for _, tid := range ids {
-				if t, ok := tagMap[tid]; ok {
+			seen := make(map[int64]bool)
+			for _, tid := range relByFile[*items[i].ID] {
+				if t, ok := tagMap[tid]; ok && !seen[tid] {
+					seen[tid] = true
+					items[i].Tags = append(items[i].Tags, t)
+				}
+			}
+			for _, tid := range inheritedByFile[*items[i].ID] {
+				if t, ok := tagMap[tid]; ok && !seen[tid] {
+					seen[tid] = true
+					t.Inherited = true
 					items[i].Tags = append(items[i].Tags, t)
 				}
 			}
@@ -345,16 +370,17 @@ func adjustDiskUsage(tx *gorm.DB, deltaUsed int64) error {
 	}).Error
 }
 
-// Save 上传文件并归入指定文件夹（folderID=0 表示根目录），返回 VditorFiles
-func (s *FileService) Save(files []*multipart.FileHeader, folderID int64) model.VditorFiles {
+// Save 上传文件并归入指定文件夹（folderID=0 表示根目录），返回 VditorFiles。
+// 目标文件夹必须对当前用户可见：他人私有文件夹按不存在处理，避免向私有目录写入内容。
+func (s *FileService) Save(files []*multipart.FileHeader, folderID int64, viewer *model.User) model.VditorFiles {
 	if folderID < 0 {
 		folderID = 0
 	}
 	succMap := map[string]string{}
 	errFiles := []string{}
 	if folderID > 0 {
-		var cnt int64
-		if err := s.DB.Model(&model.FileFolder{}).Where("id = ?", folderID).Count(&cnt).Error; err != nil || cnt == 0 {
+		ok, err := canViewFolder(s.DB, folderID, viewer)
+		if err != nil || !ok {
 			for _, fh := range files {
 				errFiles = append(errFiles, fh.Filename)
 			}
@@ -372,6 +398,8 @@ func (s *FileService) Save(files []*multipart.FileHeader, folderID int64) model.
 	} else if s.MaxFileMB > 0 {
 		limitBytes = s.MaxFileMB * 1024 * 1024
 	}
+	// 磁盘占用按整批累计后一次性更新，避免逐文件 UPDATE 同一行造成锁竞争
+	var uploadedBytes int64
 	for _, fh := range files {
 		if limitBytes > 0 && fh.Size > limitBytes {
 			log.Printf("[WARN] [Upload] 文件超过大小限制 name=%s size=%d limit=%d", fh.Filename, fh.Size, limitBytes)
@@ -424,10 +452,21 @@ func (s *FileService) Save(files []*multipart.FileHeader, folderID int64) model.
 			errFiles = append(errFiles, fh.Filename)
 			continue
 		}
-		if err := adjustDiskUsage(s.DB, size); err != nil {
+		uploadedBytes += size
+		// 同一批上传同名文件时给返回键追加序号，避免 succMap 覆盖导致前端丢失文件链接
+		key := fh.Filename
+		for n := 2; ; n++ {
+			if _, dup := succMap[key]; !dup {
+				break
+			}
+			key = fmt.Sprintf("%s (%d)", fh.Filename, n)
+		}
+		succMap[key] = url
+	}
+	if uploadedBytes > 0 {
+		if err := adjustDiskUsage(s.DB, uploadedBytes); err != nil {
 			log.Printf("[WARN] [Upload] 更新磁盘占用失败: %v", err)
 		}
-		succMap[fh.Filename] = url
 	}
 	msg := "上传成功"
 	if len(succMap) == 0 && len(errFiles) > 0 {
@@ -589,17 +628,18 @@ func (s *FileService) DeleteByIDs(ids []int64, viewer *model.User) (int, error) 
 	return len(records), nil
 }
 
-// MoveFiles 批量移动文件到指定文件夹（folderID=0 表示根目录），返回移动的文件数
+// MoveFiles 批量移动文件到指定文件夹（folderID=0 表示根目录），返回移动的文件数。
+// 文件移入带私有标签的文件夹后自动继承私有状态，移出后自动恢复，无需回填标签数据。
 func (s *FileService) MoveFiles(ids []int64, folderID int64, viewer *model.User) (int64, error) {
 	if folderID < 0 {
 		folderID = 0
 	}
 	if folderID > 0 {
-		var cnt int64
-		if err := s.DB.Model(&model.FileFolder{}).Where("id = ?", folderID).Count(&cnt).Error; err != nil {
+		ok, err := canViewFolder(s.DB, folderID, viewer)
+		if err != nil {
 			return 0, err
 		}
-		if cnt == 0 {
+		if !ok {
 			return 0, fmt.Errorf("目标文件夹不存在")
 		}
 	}
@@ -682,7 +722,7 @@ func (s *FileService) CanAccessStoredFile(date, filename string, viewer *model.U
 		return true
 	}
 	var files []model.FileMessage
-	if err := s.DB.Where("date = ? AND filename = ?", date, filename).Limit(5).Find(&files).Error; err != nil {
+	if err := s.DB.Where("date = ? AND filename = ?", date, filename).Find(&files).Error; err != nil {
 		return false
 	}
 	if len(files) == 0 {
@@ -723,15 +763,17 @@ func (s *FileService) canOperateFileRecords(records []model.FileMessage, viewer 
 	return int(visible) == len(ids), nil
 }
 
-// CheckSeePower 下载鉴权，对齐 FileController.checkSeePower
+// CheckSeePower 下载鉴权，对齐 FileController.checkSeePower。
+// 凭证格式：通用「时间#IP」（1 小时内同 IP 有效）；私有文件分享签发「时间#IP#分享URL」，
+// 此处仅校验时间与 IP，私有文件的 URL 绑定由 CanAccessPrivateSharedFile 单独校验。
 func (s *FileService) CheckSeePower(key, ip string, loggedIn bool) bool {
 	if key != "" {
 		de := utils.Decrypt(key, s.AesKey)
 		if de == "" {
 			return false
 		}
-		sp := strings.SplitN(de, "#", 2)
-		if len(sp) != 2 {
+		sp := strings.SplitN(de, "#", 3)
+		if len(sp) < 2 {
 			return false
 		}
 		start, err := strconv.ParseInt(sp[0], 10, 64)
@@ -747,6 +789,41 @@ func (s *FileService) CheckSeePower(key, ip string, loggedIn bool) bool {
 		return true
 	}
 	return loggedIn
+}
+
+// CanAccessPrivateSharedFile 判断访客能否凭「私有文件密码分享」的下载凭证访问该文件：
+// 凭证必须是 GetPublicFile 签发的文件级凭证（时间#IP#分享URL），未过期、IP 一致，
+// 且 URL 对应的分享仍然有效（public_user=true 且启用了访问密码）。
+// 凭证与具体文件绑定，持有某个分享的凭证不能顺带访问其他私有文件。
+func (s *FileService) CanAccessPrivateSharedFile(date, filename, key, ip string) bool {
+	if key == "" || date == "" || filename == "" {
+		return false
+	}
+	de := utils.Decrypt(key, s.AesKey)
+	if de == "" {
+		return false
+	}
+	sp := strings.SplitN(de, "#", 3)
+	if len(sp) != 3 || sp[2] == "" {
+		return false
+	}
+	start, err := strconv.ParseInt(sp[0], 10, 64)
+	if err != nil {
+		return false
+	}
+	if utils.NowMillis()-start > model.OneHour || ip != sp[1] {
+		return false
+	}
+	var files []model.FileMessage
+	if err := s.DB.Where("date = ? AND filename = ?", date, filename).Find(&files).Error; err != nil {
+		return false
+	}
+	for _, f := range files {
+		if f.PublicUser != nil && *f.PublicUser && f.HaveUserSeeKey && f.UserSeeKey != "" && f.Url == sp[2] {
+			return true
+		}
+	}
+	return false
 }
 
 func copyFile(dst *os.File, src multipart.File) (int64, error) {

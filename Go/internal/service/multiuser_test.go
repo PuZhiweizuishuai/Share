@@ -38,7 +38,7 @@ func setupMultiUserTest(t *testing.T) *multiUserEnv {
 		t.Fatalf("init disk message failed: %v", err)
 	}
 	users := &UserService{DB: db}
-	files := &FileService{DB: db}
+	files := &FileService{DB: db, AesKey: "test-aes-key"}
 	folders := &FolderService{DB: db, Files: files}
 	env := &multiUserEnv{
 		users:     users,
@@ -47,7 +47,7 @@ func setupMultiUserTest(t *testing.T) *multiUserEnv {
 		fileTags:  &FileTagService{DB: db},
 		shares:    &ShareService{DB: db},
 		shareTags: &ShareTagService{DB: db},
-		public:    &PublicShareService{DB: db, ShareService: &ShareService{DB: db}},
+		public:    &PublicShareService{DB: db, ShareService: &ShareService{DB: db}, ViewCount: &ViewCountService{DB: db}, AesKey: "test-aes-key"},
 	}
 	admin, err := users.CreateUserByAdmin("admin", "admin@example.com", "123456", model.UserRoleAdmin)
 	if err != nil {
@@ -341,7 +341,7 @@ func TestPrivateFileTagVisibilityAndOperations(t *testing.T) {
 	}
 
 	// 文件夹递归删除保护：包含他人私有文件时拒绝
-	folder, err := env.folders.Create(0, "秘密目录")
+	folder, err := env.folders.Create(0, "秘密目录", env.alice)
 	if err != nil {
 		t.Fatalf("create folder failed: %v", err)
 	}
@@ -358,7 +358,7 @@ func TestPrivateFileTagVisibilityAndOperations(t *testing.T) {
 		t.Fatalf("alice delete own folder failed: deleted=%d err=%v", filesDeleted, err)
 	}
 
-	// 公开分享接口：私有标签内容禁止公开分享
+	// 公开分享接口：私有标签文件必须设置访问密码才能分享
 	pf := model.FileMessage{ID: &fPublic}
 	if res, err := env.public.PublicFile(&pf, env.alice); err != nil || res == nil || res.Url == "" {
 		t.Fatalf("public share public file failed: %v", err)
@@ -366,8 +366,13 @@ func TestPrivateFileTagVisibilityAndOperations(t *testing.T) {
 	fPublicPrivate := createFile(t, fs, "secret2.txt", 20, 0, false, 3000)
 	_, _ = tags.Apply([]int64{fPublicPrivate}, []int64{alicePrivate.ID}, "add", env.alice)
 	pf2 := model.FileMessage{ID: &fPublicPrivate}
-	if _, err := env.public.PublicFile(&pf2, env.alice); err == nil || !strings.Contains(err.Error(), "私有标签") {
-		t.Fatalf("expected public share of private file rejected, got err=%v", err)
+	if _, err := env.public.PublicFile(&pf2, env.alice); err == nil || !strings.Contains(err.Error(), "访问密码") {
+		t.Fatalf("expected private file share without password rejected, got err=%v", err)
+	}
+	pf2.HaveUserSeeKey = true
+	pf2.UserSeeKey = "abc123"
+	if res, err := env.public.PublicFile(&pf2, env.alice); err != nil || res == nil || res.Url == "" {
+		t.Fatalf("private file share with password should succeed, got err=%v", err)
 	}
 }
 

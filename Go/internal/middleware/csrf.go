@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"strings"
 
@@ -39,7 +40,7 @@ func Csrf() gin.HandlerFunc {
 
 		if !safeMethod(c.Request.Method) {
 			header := c.GetHeader(CsrfHeaderName)
-			if header == "" || header != token {
+			if header == "" || subtle.ConstantTimeCompare([]byte(header), []byte(token)) != 1 {
 				c.AbortWithStatusJSON(http.StatusForbidden,
 					model.OkWithCode(403, "CSRF 校验失败，请刷新页面后重试"))
 				return

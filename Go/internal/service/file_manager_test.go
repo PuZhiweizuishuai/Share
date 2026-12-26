@@ -65,27 +65,27 @@ func createFile(t *testing.T, fs *FileService, name string, size int64, folderID
 func TestFolderLifecycle(t *testing.T) {
 	fs, folders, _ := setupFileManagerTest(t)
 
-	root, err := folders.Create(0, "资料")
+	root, err := folders.Create(0, "资料", nil)
 	if err != nil {
 		t.Fatalf("create root folder failed: %v", err)
 	}
-	child, err := folders.Create(root.ID, "2026")
+	child, err := folders.Create(root.ID, "2026", nil)
 	if err != nil {
 		t.Fatalf("create child folder failed: %v", err)
 	}
 	// 同名（大小写不敏感）冲突
-	if _, err := folders.Create(0, "资料"); err == nil {
+	if _, err := folders.Create(0, "资料", nil); err == nil {
 		t.Fatalf("expected duplicate folder name error")
 	}
-	if _, err := folders.Create(0, "DATA"); err != nil {
+	if _, err := folders.Create(0, "DATA", nil); err != nil {
 		t.Fatalf("create DATA failed: %v", err)
 	}
-	if _, err := folders.Create(0, "data"); err == nil {
+	if _, err := folders.Create(0, "data", nil); err == nil {
 		t.Fatalf("expected case-insensitive duplicate folder name error")
 	}
 	// 非法名称
 	for _, bad := range []string{"", "  ", "a/b", "..", "a:b"} {
-		if _, err := folders.Create(0, bad); err == nil {
+		if _, err := folders.Create(0, bad, nil); err == nil {
 			t.Fatalf("expected invalid folder name %q rejected", bad)
 		}
 	}
@@ -107,16 +107,16 @@ func TestFolderLifecycle(t *testing.T) {
 	}
 
 	// 重命名
-	renamed, err := folders.Rename(child.ID, "2027")
+	renamed, err := folders.Rename(child.ID, "2027", nil)
 	if err != nil || renamed.Name != "2027" {
 		t.Fatalf("rename folder failed: %v %+v", err, renamed)
 	}
 
 	// 移动成环校验：不能移动父到子，也不能移动到自身
-	if _, err := folders.Move(root.ID, child.ID); err == nil {
+	if _, err := folders.Move(root.ID, child.ID, nil); err == nil {
 		t.Fatalf("expected moving folder into descendant rejected")
 	}
-	if _, err := folders.Move(root.ID, root.ID); err == nil {
+	if _, err := folders.Move(root.ID, root.ID, nil); err == nil {
 		t.Fatalf("expected moving folder into itself rejected")
 	}
 
@@ -243,8 +243,8 @@ func TestTagLifecycleAndApply(t *testing.T) {
 
 func TestListFilesSearchFilterSort(t *testing.T) {
 	fs, folders, tagSvc := setupFileManagerTest(t)
-	folderA, _ := folders.Create(0, "工作")
-	folderB, _ := folders.Create(0, "生活")
+	folderA, _ := folders.Create(0, "工作", nil)
+	folderB, _ := folders.Create(0, "生活", nil)
 
 	important, _ := tagSvc.Create("重要", "#D32F2F", false, tagOperator)
 	urgent, _ := tagSvc.Create("紧急", "#EF6C00", false, tagOperator)

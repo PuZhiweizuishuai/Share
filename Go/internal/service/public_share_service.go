@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -58,6 +59,8 @@ func (s *PublicShareService) PublicShare(sh *model.Share, user *model.User) (*mo
 		shareById.HaveUserSeeKey = true
 	} else {
 		shareById.HaveUserSeeKey = false
+		// 关闭密码保护时同步清空旧密码，避免残留凭证（与 PublicFile 行为一致）
+		shareById.UserSeeKey = ""
 	}
 	shareById.Url = utils.NewUUID()
 	if err := s.ShareService.Update(shareById); err != nil {
@@ -67,7 +70,9 @@ func (s *PublicShareService) PublicShare(sh *model.Share, user *model.User) (*mo
 	return shareById, nil
 }
 
-// PublicFile 创建公开文件分享，对齐 publicFile
+// PublicFile 创建公开文件分享，对齐 publicFile。
+// 带有私有标签（含文件夹继承）的文件允许分享，但必须设置访问密码，
+// 便于所有者将私有内容定向分享给拿到链接和密码的少数人。
 func (s *PublicShareService) PublicFile(fm *model.FileMessage, user *model.User) (*model.FileMessage, error) {
 	if fm.ID == nil {
 		return nil, fmt.Errorf("文件不存在或已被删除")
@@ -84,8 +89,8 @@ func (s *PublicShareService) PublicFile(fm *model.FileMessage, user *model.User)
 	}
 	if private, err := fileHasPrivateTags(s.DB, fileID); err != nil {
 		return nil, err
-	} else if private {
-		return nil, fmt.Errorf("包含私有标签的内容不能公开分享")
+	} else if private && (!fm.HaveUserSeeKey || strings.TrimSpace(fm.UserSeeKey) == "") {
+		return nil, fmt.Errorf("私有内容分享必须设置访问密码，仅拿到链接和密码的人可以查看")
 	}
 	file.PublicUser = utils.BoolPtr(true)
 	file.CreatePublicShareUserId = &user.ID
@@ -132,7 +137,8 @@ func (s *PublicShareService) GetPublicShare(url, password, ip, ua string) (*mode
 	return sh, nil
 }
 
-// GetPublicFile 获取公开文件，对齐 getPublicFile
+// GetPublicFile 获取公开文件，对齐 getPublicFile。
+// 私有标签文件仅可通过「链接 + 访问密码」读取，并签发文件级下载凭证
 func (s *PublicShareService) GetPublicFile(url, password, ip, ua string) (*model.FileMessage, error) {
 	var file model.FileMessage
 	err := s.DB.Where("url = ?", url).First(&file).Error
@@ -145,22 +151,36 @@ func (s *PublicShareService) GetPublicFile(url, password, ip, ua string) (*model
 	if file.PublicUser == nil || !*file.PublicUser {
 		return nil, nil
 	}
-	if private, err := fileHasPrivateTags(s.DB, idOf(file.ID)); err != nil || private {
-		return nil, err
+	private, perr := fileHasPrivateTags(s.DB, idOf(file.ID))
+	if perr != nil {
+		return nil, perr
+	}
+	if private && !file.HaveUserSeeKey {
+		// 私有内容未设置访问密码：分享链接视为失效，避免私有内容被匿名读取
+		return nil, nil
 	}
 	if file.HaveUserSeeKey {
 		if seeKeyMatches(file.UserSeeKey, password) {
 			s.ViewCount.AddViewCountLog(model.ViewLogTypeFile, idOf(file.ID), ip, ua)
-			file.UserSeeKey = utils.Encrypt(utils.NowMillisStr()+"#"+ip, s.AesKey)
+			file.UserSeeKey = s.fileShareKey(ip, file.Url, private)
 			file.ID = nil
 			return &file, nil
 		}
 		return nil, nil
 	}
-	file.UserSeeKey = utils.Encrypt(utils.NowMillisStr()+"#"+ip, s.AesKey)
+	file.UserSeeKey = s.fileShareKey(ip, file.Url, private)
 	s.ViewCount.AddViewCountLog(model.ViewLogTypeFile, idOf(file.ID), ip, ua)
 	file.ID = nil
 	return &file, nil
+}
+
+// fileShareKey 签发下载凭证：私有分享绑定分享 URL（时间#IP#URL），仅能下载对应文件；
+// 普通分享保持通用格式（时间#IP）
+func (s *PublicShareService) fileShareKey(ip, url string, private bool) string {
+	if private {
+		return utils.Encrypt(utils.NowMillisStr()+"#"+ip+"#"+url, s.AesKey)
+	}
+	return utils.Encrypt(utils.NowMillisStr()+"#"+ip, s.AesKey)
 }
 
 // CheckShare 检查公开分享是否存在，对齐 checkShare
@@ -178,7 +198,8 @@ func (s *PublicShareService) CheckShare(url string) (*model.Share, error) {
 	return sh, nil
 }
 
-// CheckFile 检查公开文件是否存在，对齐 checkFile
+// CheckFile 检查公开文件是否存在，对齐 checkFile。
+// 私有分享仅在设置了访问密码时视为有效（访客端展示密码输入页）
 func (s *PublicShareService) CheckFile(url string) (*model.FileMessage, error) {
 	var file model.FileMessage
 	err := s.DB.Where("url = ?", url).First(&file).Error
@@ -191,8 +212,10 @@ func (s *PublicShareService) CheckFile(url string) (*model.FileMessage, error) {
 	if file.PublicUser == nil || !*file.PublicUser {
 		return nil, nil
 	}
-	if private, err := fileHasPrivateTags(s.DB, idOf(file.ID)); err != nil || private {
+	if private, err := fileHasPrivateTags(s.DB, idOf(file.ID)); err != nil {
 		return nil, err
+	} else if private && !file.HaveUserSeeKey {
+		return nil, nil
 	}
 	return &file, nil
 }

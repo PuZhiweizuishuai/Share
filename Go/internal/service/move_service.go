@@ -7,6 +7,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"share-go/internal/model"
+	"share-go/internal/repository"
 )
 
 // MoveService 统一全表数据迁移，Spring 与 Go 两端对等
@@ -50,6 +51,10 @@ func (s *MoveService) ExportAll() (*model.MoveAllData, error) {
 		return nil, err
 	}
 	if err := s.DB.Find(&data.FileTagRels).Error; err != nil {
+		return nil, err
+	}
+	// v4 文件夹标签数据（旧版本导入包不含该字段，不影响兼容）
+	if err := s.DB.Find(&data.FolderTagRels).Error; err != nil {
 		return nil, err
 	}
 	// v3 文本分享标签数据（旧版本导入包不含这些字段，不影响兼容）
@@ -121,6 +126,11 @@ func (s *MoveService) ImportAll(data *model.MoveAllData) error {
 				return fmt.Errorf("file_tag_rels: %w", err)
 			}
 		}
+		if len(data.FolderTagRels) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.FolderTagRels).Error; err != nil {
+				return fmt.Errorf("folder_tag_rels: %w", err)
+			}
+		}
 		if len(data.ShareTags) > 0 {
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&data.ShareTags).Error; err != nil {
 				return fmt.Errorf("share_tags: %w", err)
@@ -142,6 +152,10 @@ func (s *MoveService) ImportAll(data *model.MoveAllData) error {
 		if err := tx.First(&dm, 1).Error; err == nil {
 			dm.UserDisk = &sum
 			tx.Save(&dm)
+		}
+		// 文件夹层级可能整体变化，同一事务内全量重建祖先闭包表，保证私有继承查询正确
+		if err := repository.RebuildFolderClosure(tx); err != nil {
+			return fmt.Errorf("folder_closure: %w", err)
 		}
 		return nil
 	})

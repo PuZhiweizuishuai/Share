@@ -105,7 +105,7 @@ func (f *FileController) Upload(c *gin.Context) {
 	}
 
 	username, ip := f.actor(c)
-	vditor := f.FileService.Save(files, folderID)
+	vditor := f.FileService.Save(files, folderID, middleware.CurrentUser(c))
 	succMap, _ := vditor.Data["succMap"].(map[string]string)
 	errFiles, _ := vditor.Data["errFiles"].([]string)
 	log.Printf("[INFO] [Upload] user=%s ip=%s total=%d success=%d failed=%d type=%d folderId=%d",
@@ -329,8 +329,10 @@ func (f *FileController) Get(c *gin.Context) {
 		c.JSON(http.StatusNotFound, model.OkWithCode(404, "没有找到相应的资源！").Put("error", "no power!"))
 		return
 	}
-	// 私有标签内容保护：带有私有标签的文件仅所有者与管理员可访问，其余请求按资源不存在处理
-	if !f.FileService.CanAccessStoredFile(date, path.Base(filename), middleware.CurrentUser(c)) {
+	// 私有标签内容保护：带有私有标签的文件仅所有者与管理员可直接访问；
+	// 其他访客必须持有该文件「密码分享」签发的文件级下载凭证（链接+密码验证通过后签发）
+	if !f.FileService.CanAccessStoredFile(date, path.Base(filename), middleware.CurrentUser(c)) &&
+		!f.FileService.CanAccessPrivateSharedFile(date, path.Base(filename), key, ip) {
 		log.Printf("[WARN] [Get] private file denied user=%s ip=%s date=%s file=%s", username, ip, date, filename)
 		c.JSON(http.StatusNotFound, model.OkWithCode(404, "没有找到相应的资源！"))
 		return

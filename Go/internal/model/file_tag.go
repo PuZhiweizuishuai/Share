@@ -11,8 +11,12 @@ type FileTag struct {
 	CreateTime int64  `gorm:"column:create_time;not null;default:0" json:"createTime"`
 	UpdateTime int64  `gorm:"column:update_time;not null;default:0" json:"updateTime"`
 
-	// 引用该标签的文件数，查询时动态填充，不落库
+	// 引用该标签的文件数（含通过文件夹标签继承的文件），查询时动态填充，不落库
 	FileCount int64 `gorm:"-" json:"fileCount"`
+	// 直接打上该标签的文件夹数，查询时动态填充，不落库
+	FolderCount int64 `gorm:"-" json:"folderCount"`
+	// Inherited 标记该标签在文件/文件夹上是否来自祖先文件夹继承（仅列表展示时填充）
+	Inherited bool `gorm:"-" json:"inherited,omitempty"`
 }
 
 func (FileTag) TableName() string { return "file_tag_table" }

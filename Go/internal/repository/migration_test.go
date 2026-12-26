@@ -124,7 +124,7 @@ func TestMigrateLegacySQLite(t *testing.T) {
 	}
 
 	// 2. 新表、新列、索引、迁移记录就绪
-	for _, m := range []interface{}{&model.FileFolder{}, &model.FileTag{}, &model.FileTagRel{}, &model.ShareTag{}, &model.ShareTagRel{}} {
+	for _, m := range []interface{}{&model.FileFolder{}, &model.FileTag{}, &model.FileTagRel{}, &model.FolderTagRel{}, &model.FolderClosure{}, &model.ShareTag{}, &model.ShareTagRel{}} {
 		if !db.Migrator().HasTable(m) {
 			t.Fatalf("expected table for %T exists", m)
 		}
@@ -135,6 +135,7 @@ func TestMigrateLegacySQLite(t *testing.T) {
 	}{
 		{&model.FileMessage{}, "folder_id"},
 		{&model.User{}, "role"},
+		{&model.User{}, "session_version"},
 		{&model.FileTag{}, "owner_id"},
 		{&model.FileTag{}, "is_private"},
 		{&model.ShareTag{}, "owner_id"},
@@ -165,6 +166,7 @@ func TestMigrateLegacySQLite(t *testing.T) {
 		{&model.ShareTagRel{}, "uniq_share_tag_rel"},
 		{&model.User{}, "uniq_user_username"},
 		{&model.User{}, "idx_user_email"},
+		{&model.FolderClosure{}, "idx_folder_closure_ancestor"},
 	} {
 		if !db.Migrator().HasIndex(idx.m, idx.name) {
 			t.Fatalf("expected index %s exists", idx.name)
@@ -175,9 +177,11 @@ func TestMigrateLegacySQLite(t *testing.T) {
 		t.Fatalf("legacy global unique tag name indexes should be dropped")
 	}
 	var rec []schemaMigration
-	if err := db.Order("version ASC").Find(&rec).Error; err != nil || len(rec) != 3 ||
-		rec[0].Version != migrationFileManagerV2 || rec[1].Version != migrationShareTagsV3 || rec[2].Version != migrationMultiUserV4 {
-		t.Fatalf("expected 3 migration records, got %+v err=%v", rec, err)
+	if err := db.Order("version ASC").Find(&rec).Error; err != nil || len(rec) != 6 ||
+		rec[0].Version != migrationFileManagerV2 || rec[1].Version != migrationShareTagsV3 ||
+		rec[2].Version != migrationMultiUserV4 || rec[3].Version != migrationFolderTagsV5 ||
+		rec[4].Version != migrationSecurityV6 || rec[5].Version != migrationClosureV7 {
+		t.Fatalf("expected 6 migration records, got %+v err=%v", rec, err)
 	}
 
 	// 3. 迁移前自动生成 SQLite 备份
@@ -239,8 +243,8 @@ func TestMigrateFreshSQLite(t *testing.T) {
 		t.Fatalf("expected index idx_file_folder_id on fresh db")
 	}
 	var rec []schemaMigration
-	if err := db.Find(&rec).Error; err != nil || len(rec) != 3 {
-		t.Fatalf("expected 3 migration records on fresh db, got %+v err=%v", rec, err)
+	if err := db.Find(&rec).Error; err != nil || len(rec) != 6 {
+		t.Fatalf("expected 6 migration records on fresh db, got %+v err=%v", rec, err)
 	}
 	// 全新库不应生成备份
 	entries, _ := os.ReadDir(dir)

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"log"
+	"strings"
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
@@ -181,9 +182,16 @@ func (u *UserController) ChangePassword(c *gin.Context) {
 	}
 	updated, err := u.Service.ChangePassword(current.ID, req.OldPassword, req.Password, req.NewUsername)
 	if err != nil {
+		// 旧密码错误计入 IP 失败限流，防止持有会话者暴力猜测旧密码
+		if strings.Contains(err.Error(), "旧密码不正确") {
+			blocked := middleware.MarkAuthFailure(c, u.AuthLimiter)
+			c.JSON(200, model.OkWithCode(400, middleware.AuthFailureMessage(err.Error(), blocked)))
+			return
+		}
 		c.JSON(200, model.OkWithCode(400, err.Error()))
 		return
 	}
+	middleware.MarkAuthSuccess(c, u.AuthLimiter)
 	sess := sessions.Default(c)
 	sess.Delete(middleware.SessionLoginUser)
 	_ = sess.Save()

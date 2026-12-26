@@ -221,7 +221,10 @@
                 <span class="tag-filter__dot" :style="{ background: tag.color }"></span>
                 <v-icon v-if="tag.private" icon="mdi-lock-outline" size="12" class="tag-filter__lock"></v-icon>
                 <span class="tag-filter__name" :title="tag.name">{{ tag.name }}</span>
-                <span class="tag-filter__count">{{ tag.fileCount }}</span>
+                <span
+                  class="tag-filter__count"
+                  :title="`${tag.fileCount} 个文件（含文件夹内文件）${tag.folderCount ? ` · ${tag.folderCount} 个文件夹` : ''}`"
+                >{{ tag.fileCount }}</span>
                 <v-menu v-if="loggedIn" location="bottom end" @click.stop>
                   <template #activator="{ props }">
                     <v-btn
@@ -401,9 +404,24 @@
                       <v-icon icon="mdi-folder" color="#F9A825" size="24"></v-icon>
                     </v-avatar>
                     <div class="folder-tile__info">
-                      <div class="folder-tile__name" :title="folder.name">{{ folder.name }}</div>
+                      <div class="folder-tile__name" :title="folder.name">
+                        {{ folder.name }}
+                        <v-icon v-if="folderIsPrivate(folder)" icon="mdi-lock-outline" size="13" class="folder-tile__lock" title="私有文件夹：内容仅自己可见"></v-icon>
+                      </div>
                       <div class="folder-tile__meta">
                         {{ folder.fileCount }} 个文件<template v-if="folder.totalSize > 0"> · {{ formatSize(folder.totalSize) }}</template><template v-if="folder.folderCount > 0"> · {{ folder.folderCount }} 个文件夹</template>
+                      </div>
+                      <div v-if="folder.tags && folder.tags.length" class="tag-chips folder-tile__tags">
+                        <span
+                          v-for="tag in folder.tags.slice(0, 3)"
+                          :key="tag.id"
+                          class="tag-chip"
+                          :style="tagChipStyle(tag)"
+                          :title="tag.inherited ? `继承自上级文件夹：${tag.name}` : tag.name"
+                        >
+                          <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon><v-icon v-else-if="tag.inherited" icon="mdi-folder-outline" size="10"></v-icon>{{ tag.name }}
+                        </span>
+                        <span v-if="folder.tags.length > 3" class="tag-chip tag-chip--more">+{{ folder.tags.length - 3 }}</span>
                       </div>
                     </div>
                   </div>
@@ -423,6 +441,7 @@
                       <v-list-item prepend-icon="mdi-folder-open-outline" title="打开" @click="openFolder(folder.id)"></v-list-item>
                       <v-list-item prepend-icon="mdi-pencil-outline" title="重命名" @click="openFolderRename(folder)"></v-list-item>
                       <v-list-item prepend-icon="mdi-folder-move-outline" title="移动到" @click="openFolderMove(folder)"></v-list-item>
+                      <v-list-item v-if="loggedIn" prepend-icon="mdi-tag-multiple-outline" title="设置标签" @click="openFolderTags(folder)"></v-list-item>
                       <v-divider class="my-1"></v-divider>
                       <v-list-item prepend-icon="mdi-delete-outline" title="删除" base-color="error" @click="openFolderDelete(folder)"></v-list-item>
                     </v-list>
@@ -502,8 +521,14 @@
                   </div>
                   <div class="col-tags">
                     <div v-if="item.tags && item.tags.length" class="tag-chips">
-                      <span v-for="tag in item.tags.slice(0, 3)" :key="tag.id" class="tag-chip" :style="tagChipStyle(tag)">
-                        <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon>{{ tag.name }}
+                      <span
+                        v-for="tag in item.tags.slice(0, 3)"
+                        :key="tag.id"
+                        class="tag-chip"
+                        :style="tagChipStyle(tag)"
+                        :title="tag.inherited ? `继承自文件夹：${tag.name}` : tag.name"
+                      >
+                        <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon><v-icon v-else-if="tag.inherited" icon="mdi-folder-outline" size="10"></v-icon>{{ tag.name }}
                       </span>
                       <span v-if="item.tags.length > 3" class="tag-chip tag-chip--more">+{{ item.tags.length - 3 }}</span>
                     </div>
@@ -603,8 +628,14 @@
                   <div class="file-tile__name" :title="item.uploadFilename">{{ middleEllipsis(item.uploadFilename, 32, 15, 11) }}</div>
                   <div class="file-tile__meta">{{ formatSize(item.size) }} · {{ formatShortDateTime(item.createTime) }}</div>
                   <div v-if="item.tags && item.tags.length" class="tag-chips tag-chips--center">
-                    <span v-for="tag in item.tags.slice(0, 2)" :key="tag.id" class="tag-chip" :style="tagChipStyle(tag)">
-                      <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon>{{ tag.name }}
+                    <span
+                      v-for="tag in item.tags.slice(0, 2)"
+                      :key="tag.id"
+                      class="tag-chip"
+                      :style="tagChipStyle(tag)"
+                      :title="tag.inherited ? `继承自文件夹：${tag.name}` : tag.name"
+                    >
+                      <v-icon v-if="tag.private" icon="mdi-lock-outline" size="10"></v-icon><v-icon v-else-if="tag.inherited" icon="mdi-folder-outline" size="10"></v-icon>{{ tag.name }}
                     </span>
                     <span v-if="item.tags.length > 2" class="tag-chip tag-chip--more">+{{ item.tags.length - 2 }}</span>
                   </div>
@@ -753,7 +784,7 @@
       @confirm="confirmMove"
     ></MoveDialog>
 
-    <!-- 标签选择 / 批量添加标签 -->
+    <!-- 标签选择 / 批量添加标签（文件与文件夹共用） -->
     <TagAssignDialog
       v-model="showTagAssign"
     content-class="fm-dialog"
@@ -761,6 +792,7 @@
       :initial-tag-ids="tagAssignInitial"
       :mode="tagAssignMode"
       :target-label="tagAssignLabel"
+      :target-icon="tagAssignIcon"
       :title="tagAssignTitle"
       :subtitle="tagAssignSubtitle"
       :loading="tagging"
@@ -865,7 +897,7 @@
     <ConfirmDialog
       v-model="showTagDelete"
       title="删除标签"
-      :subtitle="`删除标签「${tagDeleteTarget.name || ''}」后，所有文件上的该标签将一并移除，文件本身不受影响`"
+      :subtitle="`删除标签「${tagDeleteTarget.name || ''}」后，所有文件和文件夹上的该标签将一并移除，内容本身不受影响`"
       icon="mdi-tag-remove-outline"
       confirm-text="确认删除"
       :loading="deletingTag"
@@ -873,7 +905,14 @@
     ></ConfirmDialog>
 
     <!-- 分享设置 -->
-    <AppDialog v-model="showShareDialog" content-class="fm-dialog" title="分享这份文件" subtitle="分享后任何拿到链接的人都可以下载" icon="mdi-share-variant-outline" max-width="480">
+    <AppDialog
+      v-model="showShareDialog"
+      content-class="fm-dialog"
+      title="分享这份文件"
+      :subtitle="shareTargetPrivate ? '仅拿到链接和访问密码的人可以查看' : '分享后任何拿到链接的人都可以下载'"
+      icon="mdi-share-variant-outline"
+      max-width="480"
+    >
       <v-sheet class="target-box mb-4" color="surface-light">
         <v-avatar :style="fileIconStyle(shareItem.uploadFilename)" size="34" rounded="lg" variant="flat">
           <v-icon size="18" :icon="fileMeta(shareItem.uploadFilename).icon"></v-icon>
@@ -881,7 +920,22 @@
         <span class="target-box__text">{{ shareItem.uploadFilename }}</span>
       </v-sheet>
 
-      <v-switch v-model="shareItem.haveUserSeeKey" label="启用访问密码" color="primary"></v-switch>
+      <v-alert
+        v-if="shareTargetPrivate"
+        type="info"
+        variant="tonal"
+        density="compact"
+        icon="mdi-lock-outline"
+        class="mb-3 text-caption"
+      >
+        该文件带有私有标签，分享必须设置访问密码，仅拿到链接和密码的人可以查看
+      </v-alert>
+      <v-switch
+        v-model="shareItem.haveUserSeeKey"
+        :disabled="shareTargetPrivate"
+        :label="shareTargetPrivate ? '启用访问密码（私有内容必须开启）' : '启用访问密码'"
+        color="primary"
+      ></v-switch>
 
       <v-text-field
         v-show="shareItem.haveUserSeeKey"
@@ -1070,9 +1124,11 @@ export default {
     // 标签弹窗
     showTagAssign: false,
     tagAssignFileIds: [],
+    tagAssignFolderIds: [],
     tagAssignMode: 'replace',
     tagAssignInitial: [],
     tagAssignLabel: '',
+    tagAssignIcon: 'mdi-file-outline',
     tagAssignTitle: '设置标签',
     tagAssignSubtitle: '',
     tagging: false,
@@ -1118,6 +1174,10 @@ export default {
     // 已登录或白名单 IP 才允许上传 / 新建文件夹等写操作（与后端 SecurityInterceptor 口径一致）
     canUpload () {
       return this.loggedIn || this.ipWhitelisted
+    },
+    // 分享目标是否带私有标签（含文件夹继承）：私有内容分享必须设置访问密码
+    shareTargetPrivate () {
+      return Array.isArray(this.shareItem.tags) && this.shareItem.tags.some((t) => t && t.private)
     },
     // 按 parentId 分组的文件夹索引，组内按名称自然排序（类似资源管理器）
     sidebarFolderMap () {
@@ -1342,13 +1402,19 @@ export default {
         return items
       }
       if (this.ctxKind === 'folder') {
-        return [
+        const items = [
           { key: 'open', title: '打开', icon: 'mdi-folder-open-outline' },
           { key: 'rename', title: '重命名', icon: 'mdi-pencil-outline' },
-          { key: 'move', title: '移动到…', icon: 'mdi-folder-move-outline' },
+          { key: 'move', title: '移动到…', icon: 'mdi-folder-move-outline' }
+        ]
+        if (this.loggedIn) {
+          items.push({ key: 'tags', title: '设置标签', icon: 'mdi-tag-multiple-outline' })
+        }
+        items.push(
           { divider: true },
           { key: 'delete', title: '删除文件夹', icon: 'mdi-delete-outline', color: 'error' }
-        ]
+        )
+        return items
       }
       // 空白区域
       const items = []
@@ -1437,6 +1503,10 @@ export default {
     tagChipStyle (tag) {
       const color = tag.color || '#1976D2'
       return { background: this.hexToRgba(color, 0.12), color }
+    },
+    // 文件夹是否私有：自身或继承标签中含私有标签（后端已保证私有文件夹对他人整体不可见）
+    folderIsPrivate (folder) {
+      return Array.isArray(folder.tags) && folder.tags.some((t) => t && t.private)
     },
     inlineUrl (item) {
       return `${item.path}?filename=${encodeURIComponent(item.uploadFilename || '')}&type=inline`
@@ -2131,11 +2201,30 @@ export default {
         return
       }
       this.tagAssignFileIds = [item.id]
+      this.tagAssignFolderIds = []
       this.tagAssignMode = 'replace'
-      this.tagAssignInitial = (item.tags || []).map((t) => t.id)
+      // 继承自文件夹的标签不可在文件上直接移除，不进入初始选择
+      this.tagAssignInitial = (item.tags || []).filter((t) => !t.inherited).map((t) => t.id)
       this.tagAssignLabel = item.uploadFilename
+      this.tagAssignIcon = 'mdi-file-outline'
       this.tagAssignTitle = '设置文件标签'
-      this.tagAssignSubtitle = '点击选择标签，保存后将替换该文件的全部标签'
+      this.tagAssignSubtitle = '点击选择标签，保存后将替换该文件的全部标签（继承自文件夹的标签不受影响）'
+      this.showTagAssign = true
+    },
+    openFolderTags (folder) {
+      if (!this.loggedIn) {
+        this.toast('请先登录后再管理标签', 'warning')
+        return
+      }
+      this.tagAssignFileIds = []
+      this.tagAssignFolderIds = [folder.id]
+      this.tagAssignMode = 'replace'
+      // 仅预选文件夹自身的标签；继承自上级的标签不可在此修改
+      this.tagAssignInitial = (folder.tags || []).filter((t) => !t.inherited).map((t) => t.id)
+      this.tagAssignLabel = folder.name
+      this.tagAssignIcon = 'mdi-folder-outline'
+      this.tagAssignTitle = '设置文件夹标签'
+      this.tagAssignSubtitle = '标签对文件夹内全部子文件夹和文件生效；私有标签会让整个文件夹内容仅自己可见'
       this.showTagAssign = true
     },
     openBatchTags () {
@@ -2147,9 +2236,11 @@ export default {
         return
       }
       this.tagAssignFileIds = [...this.selectedIds]
+      this.tagAssignFolderIds = []
       this.tagAssignMode = 'add'
       this.tagAssignInitial = []
       this.tagAssignLabel = `已选择的 ${this.selectedIds.length} 个文件`
+      this.tagAssignIcon = 'mdi-file-multiple-outline'
       this.tagAssignTitle = '批量添加标签'
       this.tagAssignSubtitle = '为所选文件追加标签，不会移除它们已有的标签'
       this.showTagAssign = true
@@ -2159,16 +2250,21 @@ export default {
         return
       }
       this.tagging = true
-      this.httpPost('/file/tags/apply', {
-        fileIds: this.tagAssignFileIds,
-        tagIds,
-        mode: this.tagAssignMode
-      }, (json) => {
+      const isFolder = this.tagAssignFolderIds.length > 0
+      const url = isFolder ? '/folder/tags/apply' : '/file/tags/apply'
+      const payload = isFolder
+        ? { folderIds: this.tagAssignFolderIds, tagIds, mode: this.tagAssignMode }
+        : { fileIds: this.tagAssignFileIds, tagIds, mode: this.tagAssignMode }
+      this.httpPost(url, payload, (json) => {
         this.tagging = false
         if (json.status === 200) {
           this.showTagAssign = false
           this.toast('标签已更新')
           this.loadTags()
+          if (isFolder) {
+            this.loadFolders()
+            this.loadSidebarFolders()
+          }
           this.getFiles()
         } else {
           this.toast(json.message || '标签更新失败', 'error')
@@ -2273,9 +2369,10 @@ export default {
       })
     },
     openShareDialog (item) {
+      const isPrivate = Array.isArray(item.tags) && item.tags.some((t) => t && t.private)
       this.shareItem = {
         ...item,
-        haveUserSeeKey: Boolean(item.haveUserSeeKey),
+        haveUserSeeKey: Boolean(item.haveUserSeeKey) || isPrivate,
         userSeeKey: item.userSeeKey || ''
       }
       this.showShareDialog = true
@@ -2403,7 +2500,11 @@ export default {
           }
           break
         case 'tags':
-          this.openFileTags(item)
+          if (this.ctxKind === 'folder') {
+            this.openFolderTags(item)
+          } else {
+            this.openFileTags(item)
+          }
           break
         case 'locate':
           this.openFolder(item.folderId || 0)
@@ -3337,6 +3438,18 @@ export default {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.folder-tile__lock {
+  margin-left: 3px;
+  vertical-align: -1px;
+  color: rgba(var(--v-theme-on-surface), 0.55);
+}
+
+.folder-tile__tags {
+  margin-top: 4px;
+  overflow: hidden;
+  max-height: 22px;
 }
 
 /* 文件列表视图 */

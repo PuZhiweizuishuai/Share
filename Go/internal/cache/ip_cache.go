@@ -33,9 +33,25 @@ func (c *IpCache) Init() error {
 	return nil
 }
 
-// SaveIp 新增白名单 IP，对齐 InMemoryIpCache.saveIp
+// SaveIp 新增或更新白名单 IP（按 ip 幂等 upsert，避免重复行）
 func (c *IpCache) SaveIp(ip, user string) error {
 	now := nowMillis()
+	var existing model.IpData
+	err := c.db.Where("ip = ?", ip).First(&existing).Error
+	if err != nil && err != gorm.ErrRecordNotFound {
+		return err
+	}
+	if err == nil {
+		existing.ModifyTime = &now
+		existing.HasEnable = intPtr(1)
+		if err := c.db.Save(&existing).Error; err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.m[ip] = existing
+		c.mu.Unlock()
+		return nil
+	}
 	ipData := model.IpData{
 		Ip:         ip,
 		CreateUser: user,
@@ -43,7 +59,7 @@ func (c *IpCache) SaveIp(ip, user string) error {
 		ModifyTime: &now,
 		HasEnable:  intPtr(1),
 	}
-	if err := c.db.Save(&ipData).Error; err != nil {
+	if err := c.db.Create(&ipData).Error; err != nil {
 		return err
 	}
 	c.mu.Lock()

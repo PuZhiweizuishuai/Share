@@ -309,9 +309,25 @@ func (s *ShareService) Delete(sh *model.Share, viewer *model.User) int {
 	return model.StatusSuccess
 }
 
-// Update 更新分享，对齐 ShareServiceImpl.update
+// Update 按字段白名单更新分享：仅允许内容与分享状态字段，不允许覆盖主键、创建时间等。
+// 仅供服务内部调用（PublicShare / CancelPublicShare），调用方必须先从数据库加载完整记录
+// 并完成可见性校验；不得直接绑定 HTTP 请求体调用，防止越权与批量赋值。
 func (s *ShareService) Update(sh *model.Share) error {
-	return s.DB.Save(sh).Error
+	if sh.ID == nil || *sh.ID <= 0 {
+		return fmt.Errorf("分享不存在或已被删除")
+	}
+	return s.DB.Model(&model.Share{}).Where("id = ?", *sh.ID).Updates(map[string]interface{}{
+		"data":                        sh.Data,
+		"edit_type":                   sh.EditType,
+		"lock":                        sh.Lock,
+		"password":                    sh.Password,
+		"public_user":                 sh.PublicUser,
+		"url":                         sh.Url,
+		"have_user_see_key":           sh.HaveUserSeeKey,
+		"user_see_key":                sh.UserSeeKey,
+		"create_public_share_user_id": sh.CreatePublicShareUserId,
+		"tag_id":                      sh.TagId,
+	}).Error
 }
 
 func totalPages(total int64, size int) int {
